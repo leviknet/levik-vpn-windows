@@ -1,6 +1,6 @@
 {
   "name": "levik-vpn-windows",
-  "version": "1.3.0",
+  "version": "1.3.200",
   "private": true,
   "description": "Official Levik VPN client for Windows",
   "main": "dist/main/main.js",
@@ -71,7 +71,7 @@
     "publish": [
       {
         "provider": "generic",
-        "url": "https://github.com/leviknet/levik-vpn-windows/releases/latest/download"
+        "url": "https://leviknet.org/downloads/windows/stable"
       }
     ],
     "win": {
