@@ -31,6 +31,7 @@ import { CoreStartError } from "../src/main/vpn/xrayManager";
 import { nodeIdForHost } from "../src/main/platform/favoriteNodes";
 import { buildXrayConfig } from "../src/main/vpn/xrayConfig";
 import { compiledServiceRoutes } from "../src/main/vpn/serviceRoutes";
+import { parseRemoteConfig } from "../src/main/platform/remoteConfig";
 import type { MainSwitchResult } from "../src/main/vpn/serviceRouteSession";
 
 describe("AppController guest isolation", () => {
@@ -1092,6 +1093,55 @@ describe("AppController connection telemetry", () => {
 
 
 describe("Smart Auto full-route controller integration", () => {
+  it("stores transport hints without replacing the active tunnel, then prefers the exact SNI on a fresh choice", async () => {
+    const controller = new AppController();
+    controller.cancelLogin();
+    const makeServer = (id: string, host: string) => ({
+      id, tag: id, name: id, countryCode: "DE", outbound: { protocol: "vless",
+        settings: { vnext: [{ address: `192.0.2.${id === "ordinary" ? 11 : 12}`, port: 443 }] },
+        streamSettings: { network: "tcp", security: "tls", tlsSettings: { serverName: host } } },
+    });
+    const ordinary = makeServer("ordinary", "ordinary.example");
+    const preferred = makeServer("preferred", "front.example");
+    const servers = [ordinary, preferred];
+    const now = Date.now();
+    Reflect.set(controller, "protocolHistory", { current: () => ({ networks: [], winners: {} }),
+      networkKey: () => "test-network", localSalt: () => "route-policy-fixture" });
+    const state = Reflect.get(controller, "state");
+    Object.assign(state, { status: "connected", servers, selectedServerId: ordinary.id });
+    Reflect.set(controller, "xray", { isRunning: () => true });
+    const installed = {};
+    Reflect.set(controller, "lastConfig", installed);
+    const sample = (medianMs: number) => ({ measuredAt: now, confidence: "measured", medianMs, jitterMs: 2, failureRate: 0,
+      targets: 2, samples: 6, setupMs: 100, downMbps: 100, upMbps: 30 });
+    const key = Reflect.get(controller, "routeMeasurementKey") as (server: typeof ordinary) => string;
+    const response = { ok: true, transport: { preferredSniHosts: ["front.example"] } };
+    const save = vi.fn(async () => {});
+    Reflect.set(controller, "remoteConfig", { fetch: async () => ({ response, config: parseRemoteConfig(response)! }) });
+    Reflect.set(controller, "remoteConfigStore", { save });
+    Reflect.set(controller, "applyServiceRoutes", vi.fn(async () => {}));
+    Reflect.set(controller, "updateAnnouncements", vi.fn(async () => {}));
+    Reflect.set(controller, "checkMaintenance", vi.fn(async () => {}));
+    const replace = vi.spyOn(controller, "selectServer").mockResolvedValue();
+    const refresh = Reflect.get(controller, "refreshRemoteConfig") as () => Promise<void>;
+    await refresh.call(controller);
+    expect(save).toHaveBeenCalledOnce();
+    expect(replace).not.toHaveBeenCalled();
+    expect(Reflect.get(controller, "lastConfig")).toBe(installed);
+    expect(controller.snapshot().selectedServerId).toBe(ordinary.id);
+    const follow = Reflect.get(controller, "followBestServer") as (servers: Array<typeof ordinary>, prefer: boolean) => Promise<void>;
+    await follow.call(controller, servers, true);
+    expect(controller.snapshot().selectedServerId).toBe(ordinary.id);
+
+    Reflect.set(controller, "routeMeasurements", { ordinary: sample(40), preferred: sample(42) });
+    Reflect.set(controller, "routeMeasurementNetwork", "test-network");
+    Reflect.set(controller, "routeMeasurementKeys", { ordinary: key.call(controller, ordinary), preferred: key.call(controller, preferred) });
+    Reflect.set(controller, "xray", { isRunning: () => false });
+    Reflect.set(controller, "persistSelectedServer", vi.fn(async () => {}));
+    await follow.call(controller, servers, true);
+    expect(controller.snapshot().selectedServerId).toBe(preferred.id);
+  });
+
   it("ranks and displays actual cascade latency, keeps endpoint refresh from overriding it and invalidates on a new network", () => {
     const controller = new AppController();
     controller.cancelLogin();
