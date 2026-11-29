@@ -1,3 +1,4 @@
+import { nativeMessages } from "../desktop-core/shared/nativeLocale";
 import { resolveDesktopLocale } from "../desktop-core/shared/locale";
 import { NETWORK_SERVICE_UNAVAILABLE, runNetworkService, updateWindowsDnsPolicy, usesNetworkService } from "./windows/networkService";
 import { ServiceRouteState } from "./vpn/serviceRouteState";
@@ -688,9 +689,10 @@ export class AppController extends EventEmitter<AppControllerEvents> {
   private announceUpdate(version: string): void {
     if (this.announcedUpdateVersion === version) return;
     this.announcedUpdateVersion = version;
+    const copy = nativeMessages(resolveDesktopLocale(app.getPreferredSystemLanguages?.() ?? [])).update;
     this.emit("notify", {
-      title: `Доступна новая версия Levik VPN ${version}`,
-      body: "Откройте приложение, чтобы скачать и установить обновление.",
+      title: copy.notificationTitle(version),
+      body: copy.notificationBody,
       tab: "home",
     });
   }

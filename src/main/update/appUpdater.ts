@@ -1,6 +1,8 @@
 import { EventEmitter } from "node:events";
 import { app } from "electron";
 import { autoUpdater } from "electron-updater";
+import { resolveDesktopLocale, type DesktopLocale } from "../../desktop-core/shared/locale";
+import { nativeMessages } from "../../desktop-core/shared/nativeLocale";
 import type { AppSnapshot } from "../../shared/contracts";
 import { serviceEndpoints } from "../platform/serviceEndpoints";
 import { releaseDecision, type ManagedRelease } from "./releaseControl";
@@ -21,6 +23,8 @@ interface AppUpdaterEvents {
 const PERIODIC_CHECK_MS = 4 * 60 * 60_000;
 
 export class AppUpdater extends EventEmitter<AppUpdaterEvents> {
+  private readonly locale = resolveDesktopLocale(app.getPreferredSystemLanguages?.() ?? []);
+  private readonly copy = nativeMessages(this.locale).update;
   private readonly updateUrlOverride = process.env.LEVIK_UPDATE_URL;
   private checking: Promise<void> | null = null;
   private checkingManaged = false;
@@ -34,16 +38,16 @@ export class AppUpdater extends EventEmitter<AppUpdaterEvents> {
     autoUpdater.autoInstallOnAppQuit = false;
     autoUpdater.allowPrerelease = false;
     if (this.updateUrlOverride) autoUpdater.setFeedURL({ provider: "generic", url: this.updateUrlOverride });
-    autoUpdater.on("checking-for-update", () => this.patch({ status: "checking", message: "Проверяем обновления…" }));
+    autoUpdater.on("checking-for-update", () => this.patch({ status: "checking", message: this.copy.checking }));
     autoUpdater.on("update-available", (info) => {
       if (this.checkingManaged || ["downloading", "downloaded", "installing"].includes(this.state.status)) return;
       this.showAvailable(info.version, null);
     });
     autoUpdater.on("update-not-available", () => { if (!this.checkingManaged) this.showUpToDate(); });
-    autoUpdater.on("download-progress", (progress) => this.patch({ status: "downloading", progress: Math.round(progress.percent), message: "Загрузка обновления…" }));
-    autoUpdater.on("update-downloaded", (info) => this.patch({ status: "downloaded", version: info.version, progress: 100, message: "Обновление готово к установке" }));
+    autoUpdater.on("download-progress", (progress) => this.patch({ status: "downloading", progress: Math.round(progress.percent), message: this.copy.downloading }));
+    autoUpdater.on("update-downloaded", (info) => this.patch({ status: "downloaded", version: info.version, progress: 100, message: this.copy.downloaded }));
     autoUpdater.on("error", (error) => {
-      if (!this.checking) this.patch({ status: "error", progress: null, message: safeUpdateError(error) });
+      if (!this.checking) this.patch({ status: "error", progress: null, message: safeUpdateError(error, this.locale) });
     });
   }
 
@@ -62,7 +66,7 @@ export class AppUpdater extends EventEmitter<AppUpdaterEvents> {
 
   async check(silent = false): Promise<void> {
     if (!app.isPackaged) {
-      if (!silent) this.patch({ status: "upToDate", version: app.getVersion(), progress: null, message: "Обновления проверяются только в установленной сборке" });
+      if (!silent) this.patch({ status: "upToDate", version: app.getVersion(), progress: null, message: this.copy.packagedOnly });
       return;
     }
     if (["downloading", "downloaded", "installing"].includes(this.state.status)) return;
@@ -86,19 +90,19 @@ export class AppUpdater extends EventEmitter<AppUpdaterEvents> {
       }
     }
     if (!silent || this.state.status === "checking") {
-      this.patch({ status: "error", progress: null, message: safeUpdateError(error) });
+      this.patch({ status: "error", progress: null, message: safeUpdateError(error, this.locale) });
     }
   }
 
   private async checkManagedRelease(mirrors: readonly string[]): Promise<boolean> {
     this.checkingManaged = true;
-    this.patch({ status: "checking", message: "Проверяем обновления…" });
+    this.patch({ status: "checking", message: this.copy.checking });
     try {
-      const decision = await releaseDecision(app.getVersion(), this.installationId?.());
+      const decision = await releaseDecision(app.getVersion(), this.installationId?.(), this.locale);
       if (!decision.configured) return false;
       const release = decision.update;
       if (!release) {
-        this.showUpToDate("Для этого устройства пока нет обновлений");
+        this.showUpToDate(this.copy.noUpdateForDevice);
         return true;
       }
       for (const feed of await reachableFeeds(mirrors, release.feedPath)) {
@@ -111,10 +115,10 @@ export class AppUpdater extends EventEmitter<AppUpdaterEvents> {
           return true;
         } catch { /* Try the next approved feed. */ }
       }
-      this.patch({ status: "error", version: null, progress: null, message: "Файлы обновления недоступны", required: release.required });
+      this.patch({ status: "error", version: null, progress: null, message: this.copy.filesMissing, required: release.required });
       return true;
     } catch {
-      this.patch({ status: "error", version: null, progress: null, message: "Не удалось проверить доступность обновления" });
+      this.patch({ status: "error", version: null, progress: null, message: this.copy.policyUnavailable });
       return true;
     } finally {
       this.checkingManaged = false;
@@ -127,36 +131,36 @@ export class AppUpdater extends EventEmitter<AppUpdaterEvents> {
     this.feed = url;
   }
 
-  private showUpToDate(message = "Установлена актуальная версия"): void {
+  private showUpToDate(message = this.copy.upToDate): void {
     this.patch({ status: "upToDate", version: app.getVersion(), progress: null, message, required: false, releaseTitle: null, releaseNotes: null });
   }
 
   private showAvailable(version: string, release: ManagedRelease | null): void {
-    this.patch({ status: "available", version, progress: 0, message: `Доступна версия ${version}`,
+    this.patch({ status: "available", version, progress: 0, message: this.copy.available(version),
       required: release?.required ?? false, releaseTitle: release?.title ?? null, releaseNotes: release?.notes ?? null });
     this.emit("available", version);
   }
 
   async download(): Promise<void> {
-    if (this.state.status !== "available") throw new Error("Сначала проверьте наличие обновления");
-    this.patch({ status: "downloading", progress: 0, message: "Загрузка обновления…" });
+    if (this.state.status !== "available") throw new Error(this.copy.checkFirst);
+    this.patch({ status: "downloading", progress: 0, message: this.copy.downloading });
     try {
       await autoUpdater.downloadUpdate();
     } catch (error) {
-      this.patch({ status: "error", progress: null, message: safeUpdateError(error) });
+      this.patch({ status: "error", progress: null, message: safeUpdateError(error, this.locale) });
       throw error;
     }
   }
 
   async install(prepare: () => Promise<void>, beforeQuit: () => void): Promise<void> {
-    if (this.state.status !== "downloaded") throw new Error("Обновление ещё не загружено");
-    this.patch({ status: "installing", progress: 100, message: "Подготовка к установке…" });
+    if (this.state.status !== "downloaded") throw new Error(this.copy.notDownloaded);
+    this.patch({ status: "installing", progress: 100, message: this.copy.preparingInstall });
     try {
       await prepare();
       beforeQuit();
       autoUpdater.quitAndInstall(false, true);
     } catch (error) {
-      this.patch({ status: "downloaded", progress: 100, message: `Не удалось запустить установку: ${safeUpdateError(error)}` });
+      this.patch({ status: "downloaded", progress: 100, message: `${this.copy.installFailed}: ${safeUpdateError(error, this.locale)}` });
       throw error;
     }
   }
@@ -183,7 +187,7 @@ async function reachableFeeds(origins: readonly string[], path: string): Promise
   return feeds.filter((_, index) => reachable[index]);
 }
 
-function safeUpdateError(error: unknown): string {
-  const message = error instanceof Error ? error.message : "Не удалось проверить обновления";
+function safeUpdateError(error: unknown, locale: DesktopLocale): string {
+  const message = error instanceof Error ? error.message : nativeMessages(locale).update.checkFailed;
   return message.replace(/[\r\n]/g, " ").slice(0, 240);
 }

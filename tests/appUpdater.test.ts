@@ -36,8 +36,10 @@ const updaterMock = vi.hoisted(() => {
   };
 });
 
+const systemLanguages = vi.hoisted(() => vi.fn(() => ["ru-RU"]));
+
 vi.mock("electron", () => ({
-  app: { isPackaged: true, getVersion: () => "1.2.7" },
+  app: { isPackaged: true, getPreferredSystemLanguages: systemLanguages, getVersion: () => "1.2.7" },
 }));
 
 vi.mock("electron-updater", () => ({ autoUpdater: updaterMock.autoUpdater }));
@@ -54,6 +56,7 @@ describe("Windows OTA updater", () => {
   beforeEach(() => {
     delete process.env.LEVIK_UPDATE_URL;
     updaterMock.reset();
+    systemLanguages.mockReturnValue(["ru-RU"]);
   });
 
   it("uses only the configured update mirror when the primary feed is blocked", async () => {
@@ -103,7 +106,10 @@ describe("Windows OTA updater", () => {
     if (outcome === "unreachable") expect(updater.snapshot().status).toBe("error");
   });
 
-  it.each([false, true])("validates the managed version before offering install (mismatch: %s)", async (mismatch) => {
+  it.each([
+    { locale: "ru-RU", mismatch: false }, { locale: "en-US", mismatch: false }, { locale: "en-US", mismatch: true },
+  ])("validates and localizes a managed release ($locale, mismatch: $mismatch)", async ({ locale, mismatch }) => {
+    systemLanguages.mockReturnValue([locale]);
     const feedPath = "/downloads/windows/stable/v1.2.8";
     useEndpointsDocument({
       sequence: 2, apiOrigins: ["https://api.example"], webOrigin: "https://leviknet.org",
@@ -116,6 +122,7 @@ describe("Windows OTA updater", () => {
         ok: true, configured: true, update: {
           version: "1.2.8", minSupportedVersion: "1.2.8", forceUpdate: false, feedPath,
           titleRu: "Обновление", changelogRu: "Исправлено подключение",
+          titleEn: "Update", changelogEn: "Fixed the connection",
         },
       });
       expect(url.pathname).toContain(feedPath);
@@ -136,7 +143,15 @@ describe("Windows OTA updater", () => {
     });
     expect(updater.snapshot().status).toBe(mismatch ? "error" : "available");
     expect(available).toHaveBeenCalledTimes(mismatch ? 0 : 1);
-    if (!mismatch) expect(updater.snapshot()).toMatchObject({ required: true, releaseNotes: "Исправлено подключение" });
+    if (!mismatch) {
+      const english = locale === "en-US";
+      expect(updater.snapshot()).toMatchObject({
+        required: true,
+        message: english ? "Version 1.2.8 is available" : "Доступна версия 1.2.8",
+        releaseTitle: english ? "Update" : "Обновление",
+        releaseNotes: english ? "Fixed the connection" : "Исправлено подключение",
+      });
+    }
   });
 
   it("requires explicit download and prepares the app before installation", async () => {
