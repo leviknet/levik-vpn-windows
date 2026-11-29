@@ -1,6 +1,7 @@
 import { DESKTOP_IPC } from "../desktop-core/shared/ipc";
 import type { DailyTraffic } from "../desktop-core/shared/contracts";
-import type { DesktopLocale } from "../desktop-core/shared/locale";
+import type { DesktopUpdateChannel } from "../desktop-core/shared/contracts";
+import type { DesktopLanguage, DesktopLocale } from "../desktop-core/shared/locale";
 import type { ServiceRouteStatus } from "./serviceRoutes";
 import type { DropAnswer, DropControl, DropSnapshot } from "./drop";
 import type { RemoteCommand, RemoteSnapshot } from "./remote";
@@ -154,6 +155,9 @@ export interface GameNode {
 }
 
 export interface AppSettings {
+  language?: DesktopLanguage;
+  updateChannel?: DesktopUpdateChannel;
+  advancedMode?: boolean;
   gameEnabled?: boolean;
   gameIds?: string[];
   gameProcesses?: string[];
@@ -395,9 +399,6 @@ export interface LevikDesktopApi {
 
 export const IPC = {
   ...DESKTOP_IPC,
-  connectGuest: "levik:connect-guest",
-  disconnectGuest: "levik:disconnect-guest",
-  importGuestInvite: "levik:import-guest-invite",
   measureGameRoutes: "levik:measure-game-routes",
   relaunchAsAdmin: "levik:relaunch-as-admin",
   checkConflicts: "levik:check-conflicts",

@@ -1,3 +1,6 @@
+import { preferredDesktopLocale } from "../desktop-core/shared/locale";
+import { loadingSkeleton } from "../desktop-core/renderer/loading";
+import { requiredUpdateDialog } from "../desktop-core/renderer/requiredUpdate";
 import { KeyboardNavigation, patchHtml, tabKeyShortcut } from "../desktop-core/renderer/accessibility";
 import { desktopMessages } from "../desktop-core/renderer/locale";
 import { desktopFeatureMessages } from "../desktop-core/renderer/featureLocale";
@@ -16,21 +19,23 @@ import { dropStatusText, formatDropBytes, isOpenDropState } from "../shared/drop
 import type { DropControl, DropDevice, DropTransfer } from "../shared/drop";
 import { dropAmountText, dropDeviceStatus, dropFilesText, dropPercent, mountDropUi } from "./dropUi";
 import { mountPairingUi } from "./pairingUi";
-import { countrySwitchLabel, serverSwitchLabel } from "./serverSwitchUi";
+import { countrySwitchLabel, serverSwitchLabel, hotSwitchMessages, renderHotSwitchNotice } from "../desktop-core/renderer/serverSwitchUi";
 import { renderGuestScreen } from "./guest";
 import { windowsMessages } from "./windowsLocale";
 import { gameMessages, localizeGameRuntimeText } from "./gameLocale";
 
 const SUPPORT_CHAT_URL = "https://t.me/leviksupportbot";
-const desktopLocale = window.levik.locale;
-const copy = desktopMessages(desktopLocale);
-const features = desktopFeatureMessages(desktopLocale);
-const windowsCopy = windowsMessages(desktopLocale);
-const gameCopy = gameMessages(desktopLocale);
-const gameNumberLocale = desktopLocale === "en" ? "en-US" : "ru-RU";
+let desktopLocale = window.levik.locale;
+let copy = desktopMessages(desktopLocale);
+let features = desktopFeatureMessages(desktopLocale);
+let windowsCopy = windowsMessages(desktopLocale);
+let gameCopy = gameMessages(desktopLocale);
+let gameNumberLocale = desktopLocale === "en" ? "en-US" : "ru-RU";
 const gameRuntimeText = (text: string): string => localizeGameRuntimeText(text, desktopLocale);
-const localTime = new Intl.DateTimeFormat(desktopLocale, { hour: "2-digit", minute: "2-digit" });
+let localTime = new Intl.DateTimeFormat(desktopLocale, { hour: "2-digit", minute: "2-digit" });
 document.documentElement.lang = desktopLocale;
+
+let hotCopy = hotSwitchMessages(desktopLocale);
 
 let state: AppSnapshot | null = null;
 let guestScreen = false;
@@ -89,8 +94,8 @@ const DROP_STALE_MS = 30_000;
 const root = requiredElement("app");
 const trafficRates = new TrafficRates();
 const dropUi = mountDropUi({
-  locale: desktopLocale,
-  drop: () => (state && state.account && state.drop.available && !shouldShowLogin(state) ? state.drop : null),
+  get locale() { return desktopLocale; },
+  drop: () => (state && state.account && state.drop.available && !state.update.required && !shouldShowLogin(state) ? state.drop : null),
   icon,
   busy: (id) => dropBusy.has(id),
   sendingTo: () => dropSendingTo,
@@ -110,7 +115,7 @@ const pairingUi = mountPairingUi({
   toast: (message, tone) => showToast(message, tone),
   pairingVisible: () => Boolean(state && !shouldShowLogin(state) && !state.guest && !guestScreen && activeTab === "profile"),
   listen,
-}, copy);
+}, { get login() { return copy.login; }, get pairing() { return copy.pairing; } });
 
 const keyboard = new KeyboardNavigation(root, (modal) => {
   switch (modal.getAttribute("aria-labelledby")) {
@@ -145,6 +150,7 @@ function render(preserveScroll = true): void {
   }
 }
 
+render();
 void window.levik.snapshot().then((snapshot) => {
   state = snapshot;
   trafficRates.sample(snapshot, performance.now());
@@ -189,13 +195,35 @@ function renderContent(preserveScroll: boolean): void {
   const processScrollTop = preserveScroll ? document.querySelector<HTMLElement>(".process-list")?.scrollTop ?? 0 : 0;
   if (!state) {
     renderedSnapshotKey = null;
-    patchHtml(root, `<main class="login"><div class="spinner" aria-label="${copy.shell.loading}"></div></main>`);
+    patchHtml(root, `<main class="login">${loadingSkeleton(copy.shell.loading, 4)}</main>`);
     return;
   }
+  const nextLocale = preferredDesktopLocale(state.settings.language, window.levik.locale);
+  if (nextLocale !== desktopLocale) {
+    desktopLocale = nextLocale;
+    copy = desktopMessages(desktopLocale);
+    features = desktopFeatureMessages(desktopLocale);
+    hotCopy = hotSwitchMessages(desktopLocale);
+    windowsCopy = windowsMessages(desktopLocale);
+    gameCopy = gameMessages(desktopLocale);
+    gameNumberLocale = desktopLocale === "en" ? "en-US" : "ru-RU";
+    localTime = new Intl.DateTimeFormat(desktopLocale, { hour: "2-digit", minute: "2-digit" });
+    document.documentElement.lang = desktopLocale;
+  }
   document.documentElement.dataset.theme = state.settings.theme;
+  document.documentElement.dataset.advancedMode = String(state.settings.advancedMode === true);
   if (activeTab === "game" && !state.game?.available) activeTab = "home";
   renderedSnapshotKey = snapshotRenderKey(state);
   dropUi.update();
+  if (state.update.required) {
+    patchHtml(root, requiredUpdateDialog(state.update, copy, escapeHtml));
+    listen(document.getElementById("required-update-button"), "click", () => void run(() => {
+      if (state?.update.status === "downloaded") return window.levik.installUpdate();
+      if (state?.update.status === "available") return window.levik.downloadUpdate();
+      return window.levik.checkForUpdates();
+    }));
+    return;
+  }
   if (state.guest || guestScreen) {
     renderGuestScreen(root, state, run, () => { guestScreen = false; render(); }, desktopLocale);
     return;
@@ -223,7 +251,7 @@ function renderContent(preserveScroll: boolean): void {
         </nav>
         <div class="sidebar-status">
           <div class="status-line"><span class="status-dot ${escapeHtml(state.status)}"></span><span>${state.game?.only && state.status === "connected" ? windowsCopy.gameConnected : statusTitle(state.status)}</span></div>
-          <div class="status-subtitle">${escapeHtml(state.hotSwitch?.phase === "uncertain" ? windowsCopy.routeIndeterminate : state.statusDetail ?? (state.game?.only ? windowsCopy.gamePlanWithoutVPN : copy.home.ready))}</div>
+          <div class="status-subtitle">${escapeHtml(state.hotSwitch?.phase === "uncertain" ? hotCopy.routeIndeterminate : state.statusDetail ?? (state.game?.only ? windowsCopy.gamePlanWithoutVPN : copy.home.ready))}</div>
         </div>
       </aside>
       <main class="content"><div class="content-inner">${renderElevationNotice()}${activeTab === "home" ? renderUpdateNews() : ""}${renderUpdateNotice()}${renderConflicts()}${renderAnnouncements()}${renderTelemetryNotice()}${renderPage()}</div></main>
@@ -419,7 +447,7 @@ function renderGame(): string {
       ${carrying && (runtime?.activeMatchFlowCount ?? 0) > 1 ? `<p class="game-selection">${gameCopy.game.activeFlows} ${runtime?.activeMatchFlowCount}. ${gameCopy.game.mainFlow}${runtime?.mixedMatchExits ? " " + gameCopy.game.mixedExits : ""}</p>` : ""}</div><div class="game-hero-mark" aria-hidden="true">${icon("game")}</div></div>
       <label class="game-consent game-mode"><input id="game-protection" type="checkbox" ${state.settings.gameProtection !== false ? "checked" : ""} ${busy ? "disabled" : ""}/><span>${gameCopy.game.lossProtection} <small>${escapeHtml(gameRuntimeText(protectionText))}</small></span></label>
       ${runtime?.protection.limitedByUpload ? `<p class="game-upload-notice" role="status">${escapeHtml(gameRuntimeText(runtime.protection.reason ?? gameCopy.game.uploadLimited))}</p>` : ""}
-      ${carrying ? `<div class="game-metrics">${decision?.exitId !== "direct" ? `<div><span>${gameCopy.game.access}</span><strong>${metric(selected?.access?.latencyMs)}</strong></div><div><span>${gameCopy.game.egress}</span><strong>${metric(selected?.egress?.latencyMs, selected?.egress?.approximate, selected?.egress?.method === "ttl-hop")}</strong></div>` : `<div><span>${gameCopy.game.udpRoute}</span><strong>${gameCopy.game.direct}</strong></div><div><span>${gameCopy.game.levikRedundancy}</span><strong>${gameCopy.game.notApplicable}</strong></div>`}<div><span>${gameCopy.game.directEstimate}</span><strong>${metric(direct?.latencyMs, direct?.approximate, direct?.method === "ttl-hop")}</strong></div></div><p class="game-selection">${decision?.exitId !== "direct" ? escapeHtml(gameEgressExplanation(selected)) + " " : ""}${gameCopy.game.networkEstimates}</p>` : ""}
+      ${carrying ? `<div class="game-metrics" data-technical>${decision?.exitId !== "direct" ? `<div><span>${gameCopy.game.access}</span><strong>${metric(selected?.access?.latencyMs)}</strong></div><div><span>${gameCopy.game.egress}</span><strong>${metric(selected?.egress?.latencyMs, selected?.egress?.approximate, selected?.egress?.method === "ttl-hop")}</strong></div>` : `<div><span>${gameCopy.game.udpRoute}</span><strong>${gameCopy.game.direct}</strong></div><div><span>${gameCopy.game.levikRedundancy}</span><strong>${gameCopy.game.notApplicable}</strong></div>`}<div><span>${gameCopy.game.directEstimate}</span><strong>${metric(direct?.latencyMs, direct?.approximate, direct?.method === "ttl-hop")}</strong></div></div><p class="game-selection">${decision?.exitId !== "direct" ? escapeHtml(gameEgressExplanation(selected)) + " " : ""}${gameCopy.game.networkEstimates}</p>` : ""}
       <div class="game-hero-bottom"><span class="muted">${enabled && state.status === "connected" ? gameCopy.game.retainFlows : (game.only ? gameCopy.game.matchOnly : gameCopy.game.regularServer + escapeHtml(selectedServer()?.name ?? gameCopy.game.autoSelect))}</span><button class="button ${enabled ? "" : "primary"}" id="game-toggle" ${busy || (!enabled && (!gameProcesses(state.settings).length || !game.routes.length)) ? "disabled" : ""}>${icon("power")} ${enabled ? windowsCopy.gameTurnOff : gameCopy.game.turnOn}</button></div>
     </section>
     ${renderGameOnlyNotice()}
@@ -482,10 +510,10 @@ function renderGameInsights(): string {
   return `<section class="card game-insights" aria-label="${gameCopy.insights.diagnostics}">
     <div class="game-section-header"><div><div class="game-eyebrow">${gameCopy.insights.path}</div><h2>${gameCopy.insights.pc} ${decision?.exitId === "direct" ? gameCopy.insights.serverLower : gameCopy.insights.exitToServer}</h2></div><span class="game-live-label">${decision ? escapeHtml(gameRuntimeText(decision.exitName)) : gameCopy.insights.noActive}</span></div>
     ${decision ? `<div class="game-flow"><div class="game-flow-origin">${icon("devices")}<strong>${gameCopy.insights.yourPC}</strong></div><div class="game-flow-paths">${paths.length ? paths.map((path, index) => `<div class="game-path ${path.active ? "responding" : "silent"}"><span class="game-path-number">${index + 1}</span><div><strong>${escapeHtml(game.nodes?.find((node) => node.nodeId === path.entryNodeId)?.name ?? runtime?.exits.find((exit) => exit.nodeId === path.entryNodeId)?.name ?? game.routes.find((route) => route.id === path.routeId)?.name ?? gameCopy.insights.entry)} → ${escapeHtml(gameRuntimeText(decision.exitName))}</strong><small>${path.active ? gameCopy.insights.replicates : gameCopy.insights.unused}</small></div><b>${metric(path.latencyMs)}${gameCopy.game.ms}</b></div>`).join("") : `<div class="game-path"><div><strong>${decision.exitId === "direct" ? gameCopy.insights.directNoVpn : escapeHtml(gameRuntimeText(decision.exitName))}</strong></div></div>`}<div class="game-path"><span class="game-path-number">→</span><div><strong>${escapeHtml(runtime?.currentMatch?.address ?? gameCopy.insights.server)}${runtime?.currentMatch ? ":" + runtime.currentMatch.port : ""}</strong><small>${gameCopy.insights.pinned}</small></div>${icon("game")}</div></div></div>${paths.length ? `<p class="game-footnote">${gameCopy.insights.nodes} ${entryNodes.size} · ${gameCopy.insights.paths} ${paths.length} · ${gameCopy.insights.copiesVia} ${activeEntries.size} ${activeEntries.size === 1 ? gameCopy.insights.node : gameCopy.insights.nodesPlural}</p>` : ""}${singleNode ? `<div class="game-notice" role="status">${icon("pulse")}<span>${gameCopy.insights.singleNode}</span></div>` : ""}` : `<p class="game-footnote">${report?.exitName ? `${gameCopy.insights.lastConnection} ${report.exitId === "direct" ? gameCopy.insights.directObject : gameCopy.insights.exitPrefix + escapeHtml(report.exitName)}. ${gameCopy.insights.historyOnly}` : gameCopy.insights.routePending}</p>`}
-    ${meshLinks.length ? `<div class="game-mesh"><h3>${gameCopy.insights.mesh}</h3><table><caption>${gameCopy.insights.meshCaption}</caption><thead><tr><th scope="col">${gameCopy.insights.entryToExit}</th><th scope="col">RTT</th><th scope="col">${gameCopy.insights.loss}</th></tr></thead><tbody>${meshLinks.map((link) => `<tr><th scope="row">${escapeHtml(game.nodes?.find((node) => node.nodeId === link.entry)?.name ?? runtime?.exits.find((exit) => exit.nodeId === link.entry)?.name ?? gameCopy.insights.entry)} → ${escapeHtml(selected?.name ?? gameCopy.insights.exit)}</th><td>${metric(link.quality.latencyMs)}${gameCopy.game.ms}</td><td>${link.quality.lossPercent.toLocaleString(gameNumberLocale, { maximumFractionDigits: 1 })}%</td></tr>`).join("")}</tbody></table></div>` : ""}
+    ${meshLinks.length ? `<div class="game-mesh" data-technical><h3>${gameCopy.insights.mesh}</h3><table><caption>${gameCopy.insights.meshCaption}</caption><thead><tr><th scope="col">${gameCopy.insights.entryToExit}</th><th scope="col">RTT</th><th scope="col">${gameCopy.insights.loss}</th></tr></thead><tbody>${meshLinks.map((link) => `<tr><th scope="row">${escapeHtml(game.nodes?.find((node) => node.nodeId === link.entry)?.name ?? runtime?.exits.find((exit) => exit.nodeId === link.entry)?.name ?? gameCopy.insights.entry)} → ${escapeHtml(selected?.name ?? gameCopy.insights.exit)}</th><td>${metric(link.quality.latencyMs)}${gameCopy.game.ms}</td><td>${link.quality.lossPercent.toLocaleString(gameNumberLocale, { maximumFractionDigits: 1 })}%</td></tr>`).join("")}</tbody></table></div>` : ""}
     <div class="game-chart-heading"><strong>${gameCopy.insights.estimateHistory}</strong><span>${good.length ? `${gameCopy.insights.estimateCount} ${good.length}${lowerBoundHistory ? gameCopy.insights.includesBounds : ""}` : match ? gameCopy.insights.noEstimates : gameCopy.insights.waitingServer}</span></div>
     ${good.length > 1 ? `<svg class="game-chart" viewBox="0 0 600 132" role="img" aria-label="${gameCopy.insights.chartLabel}${lowerBoundHistory ? gameCopy.insights.chartBound : ""}"><path class="game-chart-grid" d="M12 18H588 M12 65H588 M12 112H588"/><path class="game-chart-line" d="${drawing}"/><text x="12" y="130">${Math.ceil(maximum)}${gameCopy.game.ms}${gameCopy.insights.scale}</text><text x="588" y="130" text-anchor="end">${gameCopy.insights.latest}</text></svg>` : `<div class="game-chart-empty">${icon("pulse")}<span>${escapeHtml(emptyHistory)}</span></div>`}
-    ${report ? `<div class="game-chart-heading"><strong>${gameCopy.insights.lastReport} ${Math.max(1, Math.round(report.durationMs / 60_000))}${gameCopy.insights.minutes}</strong><span>${gameCopy.insights.estimateLabel}</span></div><p class="game-footnote">${report.server ? `${escapeHtml(report.server.address)}:${report.server.port} · ` : ""}${report.exitName ? report.exitId === "direct" ? gameCopy.insights.directSentence : `${gameCopy.insights.viaPrefix}${escapeHtml(report.exitName)}.` : gameCopy.insights.noHistoricalExit}${report.protection && report.exitId !== "direct" ? ` ${gameCopy.insights.maxPaths} ${report.protection.pathCount}.` : ""}${report.routeDecision ? " " + escapeHtml(gameRuntimeText(report.routeDecision.reason)) : ""}${report.lowerBound ? " " + gameCopy.insights.includesPartial : ""}${report.averageRttMs == null ? " " + gameCopy.insights.undefinedEstimates : ""}</p><div class="game-proof"><div><strong>${report.averageRttMs == null ? "—" : (report.lowerBound ? gameCopy.game.lowerBoundPrefix + "≈" : "≈") + metric(report.averageRttMs) + gameCopy.game.ms}</strong><span>${gameCopy.insights.average}</span></div><div><strong>${report.p95RttMs == null ? "—" : (report.lowerBound ? gameCopy.game.lowerBoundPrefix + "≈" : "≈") + metric(report.p95RttMs) + gameCopy.game.ms}</strong><span>${gameCopy.insights.p95}</span></div><div><strong>${report.jitterMs == null ? "—" : metric(report.jitterMs) + gameCopy.game.ms}</strong><span>${gameCopy.insights.jitter}</span></div><div><strong>${reportLoss}</strong><span>${gameCopy.insights.relayLoss}</span></div><div><strong>${report.exitId === "direct" ? gameCopy.game.notApplicable : report.rescuedPackets.toLocaleString(gameNumberLocale)}</strong><span>${gameCopy.insights.rescued}</span></div><div><strong>${report.receivedPackets.toLocaleString(gameNumberLocale)}</strong><span>${gameCopy.insights.unique}</span></div></div>` : ""}
+    ${report ? `<div class="game-chart-heading"><strong>${gameCopy.insights.lastReport} ${Math.max(1, Math.round(report.durationMs / 60_000))}${gameCopy.insights.minutes}</strong><span>${gameCopy.insights.estimateLabel}</span></div><p class="game-footnote">${report.server ? `${escapeHtml(report.server.address)}:${report.server.port} · ` : ""}${report.exitName ? report.exitId === "direct" ? gameCopy.insights.directSentence : `${gameCopy.insights.viaPrefix}${escapeHtml(report.exitName)}.` : gameCopy.insights.noHistoricalExit}${report.protection && report.exitId !== "direct" ? ` ${gameCopy.insights.maxPaths} ${report.protection.pathCount}.` : ""}${report.routeDecision ? " " + escapeHtml(gameRuntimeText(report.routeDecision.reason)) : ""}${report.lowerBound ? " " + gameCopy.insights.includesPartial : ""}${report.averageRttMs == null ? " " + gameCopy.insights.undefinedEstimates : ""}</p><div class="game-proof"><div><strong>${report.averageRttMs == null ? "—" : (report.lowerBound ? gameCopy.game.lowerBoundPrefix + "≈" : "≈") + metric(report.averageRttMs) + gameCopy.game.ms}</strong><span>${gameCopy.insights.average}</span></div><div data-technical><strong>${report.p95RttMs == null ? "—" : (report.lowerBound ? gameCopy.game.lowerBoundPrefix + "≈" : "≈") + metric(report.p95RttMs) + gameCopy.game.ms}</strong><span>${gameCopy.insights.p95}</span></div><div><strong>${report.jitterMs == null ? "—" : metric(report.jitterMs) + gameCopy.game.ms}</strong><span>${gameCopy.insights.jitter}</span></div><div><strong>${reportLoss}</strong><span>${gameCopy.insights.relayLoss}</span></div><div><strong>${report.exitId === "direct" ? gameCopy.game.notApplicable : report.rescuedPackets.toLocaleString(gameNumberLocale)}</strong><span>${gameCopy.insights.rescued}</span></div><div><strong>${report.receivedPackets.toLocaleString(gameNumberLocale)}</strong><span>${gameCopy.insights.unique}</span></div></div>` : ""}
     <p class="game-footnote">${gameCopy.insights.proofHelp}</p>
   </section>`;
 }
@@ -513,7 +541,7 @@ function renderGameSessions(): string {
       <div class="game-session-body">
         <div class="game-proof">
           <div><strong>${ping(session.minRttMs, session.lowerBound)}</strong><span>${gameCopy.sessions.minPing}</span></div>
-          <div><strong>${ping(session.p95RttMs, session.lowerBound)}</strong><span>${gameCopy.sessions.p95}</span></div>
+          <div data-technical><strong>${ping(session.p95RttMs, session.lowerBound)}</strong><span>${gameCopy.sessions.p95}</span></div>
           <div><strong>${session.jitterMs == null ? "—" : Math.round(session.jitterMs) + gameCopy.game.ms}</strong><span>${gameCopy.sessions.jitter}</span></div>
           <div><strong>${escapeHtml(loss(session))}</strong><span>${gameCopy.sessions.lossAfter}${session.lostPackets ? ` · ${number(session.lostPackets)}${gameCopy.sessions.packets}` : ""}</span></div>
           <div><strong>${number(session.sentPackets)} / ${number(session.receivedPackets)}</strong><span>${gameCopy.sessions.sentReceived}</span></div>
@@ -559,15 +587,15 @@ function renderHome(): string {
         <label class="home-server-picker">
           <span class="home-server-flag" aria-hidden="true">${countryFlagSvg(server?.countryCode ?? null)}</span>
           <select id="home-server-select" aria-label="${home.quickServer}" ${state.servers.length && !state.busy ? "" : "disabled"}>
-            ${state.hotSwitch?.phase === "uncertain" ? `<option value="" selected disabled>${windowsCopy.routeNotConfirmed}</option>` : ""}
+            ${state.hotSwitch?.phase === "uncertain" ? `<option value="" selected disabled>${hotCopy.routeNotConfirmed}</option>` : ""}
             ${state.servers.length ? `<option value="auto" ${state.settings.automaticServer && state.hotSwitch?.phase !== "uncertain" ? "selected" : ""}>${escapeHtml(state.settings.automaticServer && automaticServerName() ? `${home.automatic} · ${automaticServerName()}` : home.auto)}</option>${state.servers.some((server) => server.id === EXTERNAL_AUTO_ID) ? `<option value="${EXTERNAL_AUTO_ID}" ${manualServerId() === EXTERNAL_AUTO_ID ? "selected" : ""}>${home.unlimitedAuto}</option>` : ""}${groupByCountry(state.servers.filter((server) => server.id !== EXTERNAL_AUTO_ID), copy.servers.numbered).map(serverOptions).join("")}` : `<option>${home.noServer}</option>`}
           </select>
         </label>
-        <div class="connection-detail">${escapeHtml(state.hotSwitch?.phase === "uncertain" ? windowsCopy.routeIndeterminateDetail : state.statusDetail ?? home.connectHint)}</div>
+        <div class="connection-detail">${escapeHtml(state.hotSwitch?.phase === "uncertain" ? hotCopy.routeIndeterminateDetail : state.statusDetail ?? home.connectHint)}</div>
         ${state.pauseUntil ? `<p class="connection-detail">${home.paused} ${escapeHtml(localTime.format(state.pauseUntil))}</p>` : ""}
         ${state.status === "error" ? `<button class="button compact" id="home-diagnosis-button">${home.diagnose}</button>` : ""}
         ${externalPoolProgress()}
-        ${renderHotSwitchNotice()}
+        ${renderHotSwitchNotice(state, desktopLocale, escapeHtml)}
       </section>
       <div class="side-stack">
         <section class="compact-card card"><h2 class="card-title">${home.session}</h2><div class="card-caption">${home.localCounters}</div><div class="metric-grid"><div class="metric"><div class="metric-label">${home.duration}</div><div class="metric-value" data-session-duration>${formatDuration(sessionSeconds())}</div></div><div class="metric"><div class="metric-label">${home.mode}</div><div class="metric-value">${routingTitle(state.settings.routingMode)}</div></div></div></section>
@@ -595,20 +623,10 @@ function renderServers(): string {
   const messages = copy.servers;
   return `
     <header class="page-header"><div><h1>${messages.title}</h1><div class="subtitle">${messages.subtitle}</div></div><div class="toolbar"><button class="button icon-button ${favoritesOnly ? "active" : ""}" id="favorites-filter-button" aria-label="${messages.favorites}" aria-pressed="${favoritesOnly}">${icon("star")}</button><button class="button icon-button" id="ping-button" aria-label="${messages.ping}">${icon("pulse")}</button><button class="button icon-button" id="refresh-button" aria-label="${messages.refresh}">${icon("refresh")}</button></div></header>
-    ${state.status === "connected" ? `<p class="server-switch-explainer">${windowsCopy.hotSwitchHint}</p>` : ""}
-    ${renderHotSwitchNotice()}
+    <p class="server-switch-explainer" ${state.status === "connected" ? "" : "hidden"}>${hotCopy.hotSwitchHint}</p>
+    <div id="hot-switch-status">${renderHotSwitchNotice(state, desktopLocale, escapeHtml)}</div>
     <label class="server-search"><span>${icon("search")}</span><input id="server-search-input" type="search" aria-label="${messages.searchHint}" aria-keyshortcuts="/" placeholder="${messages.searchHint}" autocomplete="off" value="${escapeAttribute(serverSearchQuery)}" /></label>
     ${state.servers.length ? `<div class="server-list">${autoCard()}${externalPoolCard()}${groupByCountry(state.servers.filter((server) => server.id !== EXTERNAL_AUTO_ID), copy.servers.numbered).map(countryCard).join("")}</div><div class="empty card-flat server-empty" hidden>${messages.noResults}</div>` : `<div class="empty card-flat">${messages.empty}</div>`}`;
-}
-
-function renderHotSwitchNotice(): string {
-  const change = state?.status === "connected" ? state.hotSwitch : null;
-  if (!change) return "";
-  const preparing = change.phase === "preparing";
-  const warning = change.phase === "failed" || change.phase === "uncertain";
-  const title = preparing ? windowsCopy.hotSwitchPreparing : change.phase === "applied" ? windowsCopy.hotSwitchApplied
-    : change.phase === "uncertain" ? windowsCopy.routeNotConfirmed : windowsCopy.hotSwitchFailed;
-  return `<div class="hot-switch-notice ${warning ? "warning" : ""}" role="status" aria-live="polite" aria-busy="${preparing}"><strong>${escapeHtml(title)}</strong><span>${escapeHtml(change.message)}</span>${preparing ? "" : `<button class="button secondary" id="hot-switch-reconnect" title="${windowsCopy.reconnectHint}">${windowsCopy.reconnectAll}</button>`}</div>`;
 }
 
 /** Node load from the website: free below 0.4, busy below 0.75, crowded above. */
@@ -706,7 +724,7 @@ function countryNodeRow(node: CountryServer, countryTitle: string): string {
 function serverStatus(server: TunnelServer, maintenance: string): string {
   const load = serverLoadLabel(state?.serverLoad[server.id]);
   const hint = serverSwitchLabel(state, server.id, desktopLocale);
-  return `${escapeHtml(serverProtocol(server))} · ${latencyLabel(state?.serverLatencies[server.id])}${load && !maintenance ? ` · <span class="server-load ${load.level}">${load.text}</span>` : ""}${hint ? ` · <span class="server-switch-label">${escapeHtml(hint)}</span>` : ""}`;
+  return `<span data-technical>${escapeHtml(serverProtocol(server))} · </span>${latencyLabel(state?.serverLatencies[server.id])}${load && !maintenance ? ` · <span class="server-load ${load.level}">${load.text}</span>` : ""}${hint ? ` · <span class="server-switch-label">${escapeHtml(hint)}</span>` : ""}`;
 }
 
 function latencyLabel(latency: number | null | undefined): string {
@@ -728,6 +746,7 @@ function favoriteButton(node: CountryServer, server: TunnelServer): string {
 }
 
 function protocolSwitch(node: CountryServer, server: TunnelServer, title: string): string {
+  if (!state?.settings.advancedMode) return "";
   if (node.variants.length < 2) return "";
   return `<div class="protocol-switch" role="radiogroup" aria-label="${copy.servers.protocol} ${escapeAttribute(title)}">${node.variants.map((variant) => {
     const active = variant.id === server.id;
@@ -798,6 +817,9 @@ function renderProfile(): string {
         ${switchSetting(copy.settings.sleepAtHome, copy.settings.sleepAtHomeHelp, "sleepAtHome", state.settings.sleepAtHome)}
         ${switchSetting(copy.settings.telemetry, copy.settings.telemetryHelp, "connectionTelemetry", state.settings.connectionTelemetry)}
         ${selectSetting(copy.settings.theme, copy.settings.themeHelp, "theme", state.settings.theme, [["system",copy.settings.themeSystem],["dark",copy.settings.themeDark],["light",copy.settings.themeLight],["amoled","AMOLED"]])}
+        ${selectSetting(copy.settings.language, copy.settings.languageHelp, "language", state.settings.language ?? "auto", [["auto", copy.settings.languageAuto], ["ru", "Русский"], ["en", "English"]])}
+        ${selectSetting(copy.settings.updateChannel, copy.settings.updateChannelHelp, "update-channel", state.settings.updateChannel ?? "stable", [["stable", copy.settings.updateStable], ["beta", copy.settings.updateBeta]], ["checking", "downloading", "downloaded", "installing"].includes(state.update.status))}
+        ${switchSetting(copy.settings.advancedMode, copy.settings.advancedModeHelp, "advancedMode", state.settings.advancedMode === true)}
         ${updateSetting()}
       </div></section>
     </div>`;
@@ -917,7 +939,7 @@ function renderRemoteDevices(): string {
   const remote = state.remote;
   const others = remote.devices.filter((device) => !device.current);
   const list = remote.loadedAt === null
-    ? `<div class="empty">${remoteLoading ? `<span class="spinner"></span> ${features.device.loading}` : features.remote.error}</div>`
+    ? `<div class="empty">${remoteLoading ? loadingSkeleton(features.device.loading) : features.remote.error}</div>`
     : others.length
       ? `<div class="device-list remote-devices">${others.map(remoteDeviceRow).join("")}</div>`
       : `<div class="empty">${features.device.empty}</div>`;
@@ -931,7 +953,7 @@ function renderDrop(): string {
   if (!state?.account || !drop?.available) return "";
   const devices = drop.devices.length
     ? `<div class="device-list drop-devices">${drop.devices.map(dropDeviceRow).join("")}</div>`
-    : `<div class="empty">${drop.loadedAt === null ? `<span class="spinner"></span> ${features.device.loading}` : features.device.empty}</div>`;
+    : `<div class="empty">${drop.loadedAt === null ? loadingSkeleton(features.device.loading) : features.device.empty}</div>`;
   const quota = drop.quota
     ? features.drop.quota(formatDropBytes(drop.quota.usedBytes, desktopLocale), formatDropBytes(drop.quota.limitBytes, desktopLocale))
     : "";
@@ -1222,7 +1244,7 @@ function renderProcessDialog(): string {
     <section class="process-dialog card" role="dialog" aria-modal="true" aria-labelledby="process-dialog-title">
       <header class="dialog-header"><div><h2 id="process-dialog-title">${windowsCopy.processTitle}</h2><p>${copy.settings.processHelp}</p></div><button class="button icon-button" id="close-process-dialog" aria-label="${copy.settings.close}">${icon("close")}</button></header>
       <label class="process-search"><span>${icon("search")}</span><input id="process-search-input" aria-label="${copy.settings.processSearch}" type="search" placeholder="${copy.settings.processSearchHint}" autocomplete="off" value="${escapeAttribute(processSearchQuery)}" ${processDialogLoading ? "disabled" : ""} /></label>
-      ${processDialogLoading ? `<div class="dialog-loading"><span class="spinner"></span> ${copy.settings.processLoading}</div>` : items.length ? `<div class="process-list">${items.map((item) => `<button class="process-row ${selected.has(item.name.toLowerCase()) ? "selected" : ""}" data-process-name="${escapeAttribute(item.name)}" ${selected.has(item.name.toLowerCase()) && !explicit.has(item.name.toLowerCase()) ? "disabled" : ""} data-process-filter="${escapeAttribute(`${item.name} ${item.path ?? ""}`.toLocaleLowerCase("ru"))}" aria-pressed="${selected.has(item.name.toLowerCase())}"><span class="process-icon">${icon("process")}</span><span class="process-copy"><span class="process-name">${escapeHtml(item.name)}</span><span class="process-path">${escapeHtml(`${processStatusLabel(item, copy.settings.processStatus)}${selected.has(item.name.toLowerCase()) && !explicit.has(item.name.toLowerCase()) ? ` · ${copy.settings.processCompanion}` : ""}`)}</span></span><span class="process-check">${selected.has(item.name.toLowerCase()) ? icon("check") : ""}</span></button>`).join("")}</div>` : `<div class="empty">${copy.settings.emptyProcesses}</div>`}
+      ${processDialogLoading ? loadingSkeleton(copy.settings.processLoading) : items.length ? `<div class="process-list">${items.map((item) => `<button class="process-row ${selected.has(item.name.toLowerCase()) ? "selected" : ""}" data-process-name="${escapeAttribute(item.name)}" ${selected.has(item.name.toLowerCase()) && !explicit.has(item.name.toLowerCase()) ? "disabled" : ""} data-process-filter="${escapeAttribute(`${item.name} ${item.path ?? ""}`.toLocaleLowerCase("ru"))}" aria-pressed="${selected.has(item.name.toLowerCase())}"><span class="process-icon">${icon("process")}</span><span class="process-copy"><span class="process-name">${escapeHtml(item.name)}</span><span class="process-path">${escapeHtml(`${processStatusLabel(item, copy.settings.processStatus)}${selected.has(item.name.toLowerCase()) && !explicit.has(item.name.toLowerCase()) ? ` · ${copy.settings.processCompanion}` : ""}`)}</span></span><span class="process-check">${selected.has(item.name.toLowerCase()) ? icon("check") : ""}</span></button>`).join("")}</div>` : `<div class="empty">${copy.settings.emptyProcesses}</div>`}
       <footer class="dialog-actions"><button class="button" id="browse-executable-button" ${processDialogLoading ? "disabled" : ""}>${icon("browse")} ${copy.settings.browse}</button><span class="dialog-spacer"></span><button class="button" id="cancel-process-dialog">${copy.login.cancel}</button><button class="button primary" id="save-process-dialog" ${processDialogLoading ? "disabled" : ""}>${icon("save")} ${copy.settings.save}</button></footer>
     </section>
   </div>`;
@@ -1332,7 +1354,7 @@ function switchSetting(name: string, help: string, key: keyof AppSettings, enabl
   return `<div class="setting-row"><div><div class="setting-name">${name}</div><div class="setting-help">${help}</div></div><button class="switch ${enabled ? "on" : ""}" role="switch" aria-checked="${enabled}" data-setting="${key}" aria-label="${name}"></button></div>`;
 }
 
-function selectSetting(name: string, help: string, id: string, current: string, options: ReadonlyArray<readonly [string, string]>): string {
+function selectSetting(name: string, help: string, id: string, current: string, options: ReadonlyArray<readonly [string, string]>, disabled = false): string {
   return `<label class="setting-row" for="${id}"><span><span class="setting-name">${name}</span><span class="setting-help">${help}</span></span><select class="select" id="${id}">${options.map(([value,label]) => `<option value="${value}" ${value === current ? "selected" : ""}>${label}</option>`).join("")}</select></label>`;
 }
 
@@ -1452,13 +1474,24 @@ function bindPageEvents(): void {
   document.querySelectorAll<HTMLElement>("[data-setting]").forEach((button) => listen(button, "click", () => {
     const currentState = state;
     if (!currentState) return;
-    const key = button.dataset.setting as "automaticServer" | "autoReconnect" | "autoConnectOnLaunch" | "killSwitch" | "useDoh" | "autoInstallUpdates" | "preventDnsLeaks" | "antiDpiEnabled" | "launchAtLogin" | "closeToTray" | "connectionTelemetry" | "syncSettings" | "sharePresence" | "sleepAtHome";
+    const key = button.dataset.setting as "automaticServer" | "autoReconnect" | "autoConnectOnLaunch" | "killSwitch" | "useDoh" | "autoInstallUpdates" | "preventDnsLeaks" | "antiDpiEnabled" | "launchAtLogin" | "closeToTray" | "connectionTelemetry" | "syncSettings" | "sharePresence" | "sleepAtHome" | "advancedMode";
     // Choosing in Settings also answers the first-run notice.
     const patch: Partial<AppSettings> = key === "connectionTelemetry"
       ? { connectionTelemetry: !currentState.settings.connectionTelemetry, telemetryNoticeShown: true }
       : { [key]: !currentState.settings[key] };
     void run(() => window.levik.updateSettings(patch));
   }));
+  listen(document.getElementById("language"), "change", (event) => {
+    const language = (event.target as HTMLSelectElement).value;
+    if (language === "auto" || language === "en" || language === "ru") void run(() => window.levik.updateSettings({ language }));
+  });
+  listen(document.getElementById("update-channel"), "change", (event) => {
+    const updateChannel = (event.target as HTMLSelectElement).value;
+    if (updateChannel === "stable" || updateChannel === "beta") void run(async () => {
+      try { await window.levik.updateSettings({ updateChannel }); }
+      finally { if (event.target instanceof HTMLSelectElement) event.target.value = state?.settings.updateChannel ?? "stable"; }
+    });
+  });
   listen(document.getElementById("telemetry-accept-button"), "click", () => void run(() => window.levik.updateSettings({ connectionTelemetry: true, telemetryNoticeShown: true })));
   listen(document.getElementById("telemetry-decline-button"), "click", () => void run(() => window.levik.updateSettings({ connectionTelemetry: false, telemetryNoticeShown: true })));
   listen(document.getElementById("telemetry-details-button"), "click", () => void run(() => window.levik.openExternal(TELEMETRY_DETAILS_URL)));
@@ -1546,8 +1579,8 @@ function bindPageEvents(): void {
   listen(document.getElementById("check-conflicts-button"), "click", () => void run(() => window.levik.checkConflicts()));
   listen(document.getElementById("close-conflicts-button"), "click", () => void run(async () => {
     const left = await window.levik.closeConflicts();
-    if (left) showToast(`Не удалось закрыть приложений: ${left}. Закройте их вручную`);
-    else showToast("Мешающие приложения закрыты. Можно подключаться", "notice");
+    if (left) showToast(windowsCopy.conflictsRemaining(left));
+    else showToast(windowsCopy.conflictsCleared, "notice");
   }));
   document.querySelectorAll<HTMLElement>("[data-announcement-link]").forEach((button) => listen(button, "click", () => {
     const url = button.dataset.announcementLink;

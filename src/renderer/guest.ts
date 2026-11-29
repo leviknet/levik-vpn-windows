@@ -17,7 +17,6 @@ const russian = {
   stop: "Завершить гостевой режим",
   intro: "Подключитесь через Android-телефон с работающим Levik VPN. Аккаунт и собственная подписка для гостевого режима не нужны.",
   service: "Служба Levik VPN недоступна. Повторите установку приложения для всех пользователей Windows.",
-  admin: "Приложению нужны права администратора. Завершите его и запустите Levik VPN от имени администратора.",
   invite: "Гостевое приглашение",
   warning: "Приглашение содержит временный ключ доступа. Любой, кто получит его и подключится к сети телефона, сможет использовать доступ до окончания сеанса. Не публикуйте его.",
   connect: "Подключиться через телефон",
@@ -30,7 +29,7 @@ const russian = {
     "На телефоне владельца включите VPN и точку доступа, затем откройте «Поделиться VPN → Через Levik».",
     "На компьютере подключитесь к Wi-Fi этого телефона. Отключите текущее VPN-подключение Levik, если оно включено.",
     "Попросите владельца скопировать приглашение с телефона. Передайте его лично или сохраните текстовым файлом. Вставьте приглашение ниже либо выберите файл.",
-    "Нажмите «Подключиться через телефон». Windows-клиент должен быть запущен от имени администратора, чтобы создать системный туннель и защиту от прямого выхода.",
+    "Нажмите «Подключиться через телефон».",
     "Дождитесь сообщения о подключении. Телефон должен оставаться рядом, с включёнными VPN и раздачей. При потере связи вернитесь к его Wi-Fi и нажмите «Повторить подключение».",
   ],
   proxySteps: WINDOWS_PROXY_STEPS as readonly string[],
@@ -49,7 +48,6 @@ const english: typeof russian = {
   stop: "End guest mode",
   intro: "Connect through an Android phone running Levik VPN. You do not need an account or your own subscription for guest mode.",
   service: "The Levik VPN service is unavailable. Reinstall the app for all Windows users.",
-  admin: "Administrator access is required. Quit the app and run Levik VPN as administrator.",
   invite: "Guest invitation",
   warning: "The invitation contains a temporary access key. Anyone who has it and joins the phone’s network can use the connection until the session ends. Do not publish it.",
   connect: "Connect through the phone",
@@ -62,7 +60,7 @@ const english: typeof russian = {
     "On the owner’s phone, turn on the VPN and hotspot, then open “Share VPN → With Levik”.",
     "Connect this computer to the phone’s Wi-Fi. Disconnect the current Levik VPN connection if it is active.",
     "Ask the owner to copy the invitation from the phone. Share it directly or save it as a text file. Paste it below or choose the file.",
-    "Click “Connect through the phone”. The Windows app must run as administrator to establish the system tunnel and block direct access.",
+    "Click “Connect through the phone”.",
     "Wait for the connection confirmation. Keep the phone nearby with its VPN and hotspot on. If the connection drops, reconnect to its Wi-Fi and click “Retry connection”.",
   ],
   proxySteps: [
@@ -93,7 +91,7 @@ export function renderGuestScreen(root: HTMLElement, snapshot: AppSnapshot, run:
       <ol class="guest-steps">
         ${copy.steps.map((step) => `<li>${escape(step)}</li>`).join("\n        ")}
       </ol>
-      ${snapshot.networkService === "unavailable" ? `<p class="guest-hint" role="alert">${copy.service}</p>` : !snapshot.networkService && snapshot.elevated === false ? `<p class="guest-hint" role="alert">${copy.admin}</p>` : ""}
+      ${snapshot.networkService === "unavailable" ? `<p class="guest-hint" role="alert">${copy.service}</p>` : ""}
       <label class="guest-input-label" for="guest-invite">${copy.invite}</label>
       <textarea id="guest-invite" class="guest-invite" rows="3" maxlength="${GUEST_INVITE_MAX_LENGTH}" spellcheck="false" autocomplete="off" placeholder="levik-share://v1/…" ${snapshot.busy ? "disabled" : ""}></textarea>
       <p class="guest-hint">${copy.warning}</p>

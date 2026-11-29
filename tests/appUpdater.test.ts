@@ -106,6 +106,39 @@ describe("Windows OTA updater", () => {
     if (outcome === "unreachable") expect(updater.snapshot().status).toBe("error");
   });
 
+  it("uses the managed beta feed and keeps a required update pending during transient errors", async () => {
+    useEndpointsDocument({
+      sequence: 2, apiOrigins: ["https://api.example"], webOrigin: "https://leviknet.org",
+      configUrls: [], desktopReleaseControl: true,
+    });
+    const feedPath = "/downloads/windows/beta/v1.2.8";
+    let offline = false;
+    vi.stubGlobal("fetch", vi.fn(async (input: URL | string) => {
+      const url = new URL(input);
+      if (url.pathname === "/api/desktop/v1/update") {
+        expect(url.searchParams.get("channel")).toBe("beta");
+        if (offline) throw new Error("offline");
+        return Response.json({ ok: true, configured: true, update: {
+          version: "1.2.8", minSupportedVersion: null, forceUpdate: true, feedPath,
+        } });
+      }
+      expect(url.pathname).toContain(feedPath);
+      return new Response("valid-fixture");
+    }));
+    const updater = new AppUpdater(() => "a".repeat(64), () => "en", () => "beta");
+    updaterMock.autoUpdater.checkForUpdates.mockResolvedValueOnce({
+      isUpdateAvailable: true, updateInfo: { version: "1.2.8", files: [] },
+    });
+
+    await updater.check();
+    expect(updater.snapshot()).toMatchObject({ status: "available", required: true, version: "1.2.8" });
+    expect(updater.canChangeChannel()).toBe(false);
+
+    offline = true;
+    await updater.check();
+    expect(updater.snapshot()).toMatchObject({ status: "error", required: true, version: "1.2.8" });
+  });
+
   it.each([
     { locale: "ru-RU", mismatch: false }, { locale: "en-US", mismatch: false }, { locale: "en-US", mismatch: true },
   ])("validates and localizes a managed release ($locale, mismatch: $mismatch)", async ({ locale, mismatch }) => {

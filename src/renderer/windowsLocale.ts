@@ -2,7 +2,9 @@ import type { DesktopLocale } from "../desktop-core/shared/locale";
 
 const russian = {
   profileSubtitle: "Levik Account и параметры Windows-клиента",
-  dnsLeakHelp: "Отключать Windows SMHNR во время работы VPN",
+  dnsLeakHelp: "Предотвращать отправку DNS-запросов в обход VPN",
+  conflictsRemaining: (count: number) => `Не удалось закрыть приложений: ${count}. Закройте их вручную`,
+  conflictsCleared: "Мешающие приложения закрыты. Можно подключаться",
   splitTunnelHelp: "Маршрутизация по процессам Windows",
   startAtLogin: "Запуск с Windows",
   startAtLoginHelp: "Открывать Levik VPN после входа",
@@ -55,7 +57,9 @@ const russian = {
 
 const english: typeof russian = {
   profileSubtitle: "Levik Account and Windows app preferences",
-  dnsLeakHelp: "Disable Windows Smart Multi-Homed Name Resolution while the VPN is active",
+  dnsLeakHelp: "Prevent DNS requests from bypassing the VPN",
+  conflictsRemaining: (count: number) => `${count} apps could not be closed. Close them manually.`,
+  conflictsCleared: "Conflicting apps are closed. You can connect now.",
   splitTunnelHelp: "Route VPN traffic by Windows application",
   startAtLogin: "Start with Windows",
   startAtLoginHelp: "Open Levik VPN when you sign in to Windows",

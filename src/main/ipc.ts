@@ -15,12 +15,12 @@ import { isAllowedExternalUrl, isCabinetTarget } from "./platform/links";
 import { isPairingId } from "./platform/devicePairing";
 
 export interface AppLifecycle {
-  /** Starts the app through the UAC prompt and closes this copy. */
+  /** Starts the app through the UAC prompt and closes this copy(). */
   relaunchAsAdministrator(): Promise<void>;
 }
 
-export function registerIpc(controller: AppController, window: BrowserWindow, lifecycle: AppLifecycle, locale: DesktopLocale = "ru"): void {
-  const copy = nativeMessages(locale).dialog;
+export function registerIpc(controller: AppController, window: BrowserWindow, lifecycle: AppLifecycle, locale: DesktopLocale | (() => DesktopLocale) = "ru"): void {
+  const copy = () => nativeMessages(typeof locale === "function" ? locale() : locale).dialog;
   const requireGuestCaller = (event: IpcMainInvokeEvent): void => {
     if (event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame
       || !event.senderFrame?.url.startsWith("file:")) throw new Error("Недопустимый источник запроса");
@@ -33,7 +33,7 @@ export function registerIpc(controller: AppController, window: BrowserWindow, li
   ipcMain.handle(IPC.disconnectGuest, (event) => { requireGuestCaller(event); return controller.disconnectGuest(); });
   ipcMain.handle(IPC.importGuestInvite, async (event) => {
     requireGuestCaller(event);
-    const result = await dialog.showOpenDialog(window, { title: copy.guestInviteWindows, properties: ["openFile", "dontAddToRecent"], filters: [{ name: copy.guestInviteFilter, extensions: ["txt", "levik"] }] });
+    const result = await dialog.showOpenDialog(window, { title: copy().guestInviteWindows, properties: ["openFile", "dontAddToRecent"], filters: [{ name: copy().guestInviteFilter, extensions: ["txt", "levik"] }] });
     const path = result.filePaths[0];
     if (result.canceled || !path) return;
     const handle = await open(path, "r");
@@ -90,10 +90,10 @@ export function registerIpc(controller: AppController, window: BrowserWindow, li
   ipcMain.handle(IPC.listProcesses, () => listWindowsProcesses());
   ipcMain.handle(IPC.selectExecutable, async () => {
     const result = await dialog.showOpenDialog(window, {
-      title: copy.selectWindowsApp,
-      buttonLabel: copy.add,
+      title: copy().selectWindowsApp,
+      buttonLabel: copy().add,
       properties: ["openFile", "dontAddToRecent"],
-      filters: [{ name: copy.windowsAppsFilter, extensions: ["exe"] }],
+      filters: [{ name: copy().windowsAppsFilter, extensions: ["exe"] }],
     });
     const filePath = result.filePaths[0];
     if (result.canceled || !filePath) return null;
@@ -172,8 +172,8 @@ export function registerIpc(controller: AppController, window: BrowserWindow, li
     let files: string[];
     if (paths === null) {
       const result = await dialog.showOpenDialog(window, {
-        title: copy.filesToSend,
-        buttonLabel: copy.send,
+        title: copy().filesToSend,
+        buttonLabel: copy().send,
         properties: ["openFile", "multiSelections", "dontAddToRecent"],
       });
       if (result.canceled) return;
@@ -197,8 +197,8 @@ export function registerIpc(controller: AppController, window: BrowserWindow, li
   });
   ipcMain.handle(IPC.chooseDropFolder, async () => {
     const result = await dialog.showOpenDialog(window, {
-      title: copy.dropFolder,
-      buttonLabel: copy.choose,
+      title: copy().dropFolder,
+      buttonLabel: copy().choose,
       defaultPath: controller.snapshot().drop.folder,
       properties: ["openDirectory", "createDirectory", "dontAddToRecent"],
     });

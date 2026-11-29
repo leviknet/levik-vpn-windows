@@ -1,6 +1,6 @@
 import { app, BrowserWindow, dialog, Menu, nativeImage, Notification, powerMonitor, Tray } from "electron";
 import { join } from "node:path";
-import { DESKTOP_LOCALE_ARGUMENT, resolveDesktopLocale, type DesktopLocale } from "../desktop-core/shared/locale";
+import { DESKTOP_LOCALE_ARGUMENT, preferredDesktopLocale, resolveDesktopLocale, type DesktopLocale } from "../desktop-core/shared/locale";
 import { nativeMessages } from "../desktop-core/shared/nativeLocale";
 import type { AppSnapshot, AppTab, ConnectionStatus } from "../shared/contracts";
 import { AppController } from "./appController";
@@ -39,7 +39,7 @@ app.whenReady().then(async () => {
   if (app.isPackaged) app.setAsDefaultProtocolClient(DEEP_LINK_SCHEME);
   controller = new AppController();
   mainWindow = createWindow();
-  registerIpc(controller, mainWindow, { relaunchAsAdministrator }, desktopLocale);
+  registerIpc(controller, mainWindow, { relaunchAsAdministrator }, () => controller?.uiLocale() ?? desktopLocale);
   createTray();
   controller.on("changed", updateTray);
   controller.on("updateInstalling", () => { quitting = true; });
@@ -141,14 +141,16 @@ function createTray(): void {
 
 function updateTray(snapshot?: AppSnapshot): void {
   if (!tray) return;
+  desktopLocale = preferredDesktopLocale(snapshot?.settings.language, resolveDesktopLocale(app.getPreferredSystemLanguages?.() ?? []));
+  nativeCopy = nativeMessages(desktopLocale);
   const copy = nativeCopy.tray;
   const status = snapshot?.status ?? "disconnected";
   const server = snapshot?.servers.find((item) => item.id === snapshot.selectedServerId);
   const favorites = new Set(snapshot?.settings.favoriteServerIds ?? []);
   const countries = [...new Set((snapshot?.servers ?? []).filter((item) => favorites.has(item.id))
     .map((item) => item.countryCode.toUpperCase()).filter((code) => /^[A-Z]{2}$/.test(code)))];
-  const available = snapshot?.sessionAvailable === true && !snapshot.guest;
-  const key = JSON.stringify([status, server?.id, snapshot?.settings.routingMode, countries, available, snapshot?.pauseUntil]);
+  const available = snapshot?.sessionAvailable === true && !snapshot.guest && !snapshot.update.required;
+  const key = JSON.stringify([desktopLocale, status, server?.id, snapshot?.settings.routingMode, countries, available, snapshot?.pauseUntil]);
   if (key === lastTrayKey) return;
   lastTrayKey = key;
   tray.setImage(trayIcon(status));
