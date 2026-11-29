@@ -19,7 +19,7 @@ if ($LASTEXITCODE -ne 0 -or (Get-FileHash $legacy -Algorithm SHA256).Hash.ToLowe
 $installed = Start-Process -FilePath $legacy -ArgumentList '/S', '/currentuser' -PassThru -Wait
 if ($installed.ExitCode -ne 0) { throw 'Legacy installer failed' }
 
-$profile = Join-Path $env:APPDATA 'levik-vpn-windows'
+$profile = Join-Path ([Environment]::GetFolderPath([Environment+SpecialFolder]::ApplicationData)) 'levik-vpn-windows'
 $null = New-Item -ItemType Directory -Path $profile -Force
 $marker = Join-Path $profile 'levik-upgrade-qa.bin'
 $bytes = [System.Text.Encoding]::UTF8.GetBytes('isolated-private-data-preserved')
@@ -48,14 +48,15 @@ if (-not (Test-Path -LiteralPath $application)) { throw 'Candidate is absent fro
 & $helper check
 if ($LASTEXITCODE -ne 5) { throw 'Service accepted a request from outside the installed GUI' }
 
-$task = 'LevikInstallerUpgrade-' + [Guid]::NewGuid().ToString('N')
-$result = Join-Path $env:RUNNER_TEMP "$task.txt"
-$identity = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
+$fixtureId = [Guid]::NewGuid().ToString('N')
+$account = 'LevikQA-' + $fixtureId.Substring(0, 10)
+$fixture = Join-Path $env:ProgramData "LevikUpgrade-$fixtureId"
+$result = Join-Path $fixture 'result.txt'
 $launcher = @'
 $ErrorActionPreference = 'Stop'
 $result = '__RESULT__'
 $app = '__APPLICATION__'
-$profile = Join-Path $env:APPDATA 'levik-vpn-windows'
+$profile = Join-Path ([Environment]::GetFolderPath([Environment+SpecialFolder]::ApplicationData)) 'levik-vpn-windows'
 $process = $null
 try {
     $principal = [System.Security.Principal.WindowsPrincipal]::new(
@@ -88,17 +89,33 @@ try {
 $launcher = $launcher.Replace('__RESULT__', $result.Replace("'", "''")).Replace('__APPLICATION__', $application.Replace("'", "''"))
 $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($launcher))
 $powerShell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
-$action = New-ScheduledTaskAction -Execute $powerShell -Argument "-NoProfile -NonInteractive -EncodedCommand $encoded"
-$principal = New-ScheduledTaskPrincipal -UserId $identity -LogonType Interactive -RunLevel Limited
+$password = ConvertTo-SecureString ([Guid]::NewGuid().ToString('N') + 'Aa9!') -AsPlainText -Force
+$localUser = New-LocalUser -Name $account -Password $password
+$launch = $null
 try {
-    $null = Register-ScheduledTask -TaskName $task -Action $action -Principal $principal
-    Start-ScheduledTask -TaskName $task
-    $until = (Get-Date).AddSeconds(65)
-    while (-not (Test-Path -LiteralPath $result) -and (Get-Date) -lt $until) { Start-Sleep -Milliseconds 500 }
-    if (-not (Test-Path -LiteralPath $result)) { throw 'Interactive standard-user launch did not return a result' }
+    Add-LocalGroupMember -SID 'S-1-5-32-545' -Member $localUser
+    $null = New-Item -ItemType Directory -Path $fixture
+    & icacls.exe $fixture /grant ("*{0}:(OI)(CI)(M)" -f $localUser.SID.Value) /Q
+    if ($LASTEXITCODE -ne 0) { throw 'Could not give the fixture user access to its result directory' }
+    $credential = [pscredential]::new("$env:COMPUTERNAME\$account", $password)
+    # GitHub's host account is an administrator with UAC disabled.
+    # Use a real standard account in the existing interactive session.
+    $launchOptions = @{
+        FilePath = $powerShell
+        ArgumentList = "-NoProfile -NonInteractive -EncodedCommand $encoded"
+        Credential = $credential
+        LoadUserProfile = $true
+        WorkingDirectory = $fixture
+        PassThru = $true
+    }
+    $launch = Start-Process @launchOptions
+    if (-not $launch.WaitForExit(65000) -or -not (Test-Path -LiteralPath $result)) {
+        throw 'Interactive standard-user launch did not return a result'
+    }
     $status = Get-Content -LiteralPath $result -Raw
-    if ($status -ne 'OK') { throw $status }
+    if ($launch.ExitCode -ne 0 -or $status -ne 'OK') { throw $status }
 } finally {
-    Unregister-ScheduledTask -TaskName $task -Confirm:$false -ErrorAction SilentlyContinue
+    if ($null -ne $launch -and -not $launch.HasExited) { Stop-Process -Id $launch.Id -ErrorAction SilentlyContinue }
+    Remove-LocalUser -SID $localUser.SID -ErrorAction SilentlyContinue
 }
 Write-Host 'Windows upgrade preserved per-user data and the unelevated installed GUI authenticated to the restricted network service.'

@@ -25,15 +25,28 @@
   ${If} ${FileExists} "$WINDIR\Sysnative\WindowsPowerShell\v1.0\powershell.exe"
     StrCpy $R2 "$WINDIR\Sysnative\WindowsPowerShell\v1.0\powershell.exe"
   ${EndIf}
+  ; Keep the child command short even if the bundled nsExec plug-in has a
+  ; smaller command buffer than the installer. Overwrite both fixed values.
+  System::Call 'kernel32::SetEnvironmentVariableW(w "LEVIK_INSTALL_CHECK_HEAD", w "${LEVIK_NSIS_CHECK_HEAD}") i .r8'
+  System::Call 'kernel32::SetEnvironmentVariableW(w "LEVIK_INSTALL_CHECK_TAIL", w "${LEVIK_NSIS_CHECK_TAIL}") i .r9'
+  ${If} $8 == 0
+  ${OrIf} $9 == 0
+    SetErrorLevel 28
+    Quit
+  ${EndIf}
   nsExec::ExecToStack /TIMEOUT=30000 '"$R2" -NoProfile -NonInteractive -EncodedCommand ${LEVIK_NSIS_CHECK}'
   Pop $R0
   Pop $R1
+  System::Call 'kernel32::SetEnvironmentVariableW(w "LEVIK_INSTALL_CHECK_HEAD", p 0)'
+  System::Call 'kernel32::SetEnvironmentVariableW(w "LEVIK_INSTALL_CHECK_TAIL", p 0)'
   ${If} $R0 != 0
     MessageBox MB_OK|MB_ICONSTOP "Levik VPN: installation directory permissions could not be verified." /SD IDOK
     ${If} $R0 == "error"
       SetErrorLevel 26
     ${ElseIf} $R0 == "timeout"
       SetErrorLevel 27
+    ${ElseIf} $R0 == 42
+      SetErrorLevel 29
     ${Else}
       SetErrorLevel 22
     ${EndIf}
