@@ -531,10 +531,12 @@ export class AppController extends EventEmitter<AppControllerEvents> {
     this.diskLog.write(`Levik VPN ${app.getVersion()} started on Windows ${release()}`);
     const elevation = isProcessElevated();
     const usesService = usesNetworkService();
-    const serviceReady = usesService && (await runNetworkService("check")).exitCode === 0;
-    if (usesService) {
+    const serviceCheck = usesService ? await runNetworkService("check") : null;
+    const serviceReady = serviceCheck?.exitCode === 0;
+    if (serviceCheck) {
       this.state.networkService = serviceReady ? "ready" : "unavailable";
       if (serviceReady) this.diskLog.write("Levik VPN network service ready");
+      else this.diskLog.write(`Levik VPN network service unavailable (code ${serviceCheck.exitCode})`);
     }
     await this.killSwitch.cleanupLegacyConfig(app.getPath("userData"));
     if (!usesService || serviceReady) await this.dnsLeakProtection.disable();

@@ -20,6 +20,7 @@ import (
 
 	"github.com/Microsoft/go-winio"
 	"golang.org/x/sys/windows"
+	"golang.org/x/sys/windows/registry"
 	"golang.org/x/sys/windows/svc"
 	"golang.org/x/sys/windows/svc/mgr"
 )
@@ -70,10 +71,18 @@ func installedFiles() (installation, error) {
 	if err != nil {
 		return installation{}, err
 	}
-	programFiles := os.Getenv("ProgramFiles")
+	key, err := registry.OpenKey(registry.LOCAL_MACHINE, `SOFTWARE\Microsoft\Windows\CurrentVersion`, registry.QUERY_VALUE|registry.WOW64_64KEY)
+	if err != nil {
+		return installation{}, err
+	}
+	programFiles, _, err := key.GetStringValue("ProgramFilesDir")
+	_ = key.Close()
+	if err != nil {
+		return installation{}, err
+	}
 	resources := filepath.Dir(filepath.Dir(binary))
 	root := filepath.Dir(resources)
-	if !filepath.IsAbs(programFiles) || !strings.EqualFold(filepath.Dir(root), programFiles) ||
+	if !filepath.IsAbs(programFiles) || !strings.EqualFold(root, filepath.Join(programFiles, "Levik VPN")) ||
 		!strings.EqualFold(filepath.Base(resources), "resources") ||
 		!strings.EqualFold(filepath.Base(filepath.Dir(binary)), "kill-switch") ||
 		!strings.EqualFold(filepath.Base(binary), "levik-vpn-service.exe") {
@@ -422,16 +431,18 @@ func (b *broker) handle(ctx context.Context, pipe net.Conn) {
 	if pipe.SetDeadline(time.Now().Add(5*time.Second)) != nil {
 		return
 	}
+	// Read only the fixed-size header before checking the process. Otherwise
+	// an early refusal can close the pipe while the client is still sending it.
+	var header [5]byte
+	if _, err := io.ReadFull(pipe, header[:]); err != nil {
+		return
+	}
 	caller, err := clientOwner(pipe, b.files.gui, filepath.Join(filepath.Dir(b.files.helper), "levik-vpn-service.exe"))
 	if err != nil {
 		_ = reply(pipe, 5)
 		return
 	}
 	defer windows.CloseHandle(caller.gui)
-	var header [5]byte
-	if _, err := io.ReadFull(pipe, header[:]); err != nil {
-		return
-	}
 	op, size := command(header[0]), binary.LittleEndian.Uint32(header[1:])
 	if op < checkService || op > stopCore || (op == startCore && (size == 0 || size > maxRequest)) ||
 		(op != startCore && size != 0) {

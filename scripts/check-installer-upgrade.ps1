@@ -46,7 +46,7 @@ if ([System.Text.Encoding]::UTF8.GetString($restored) -ne [System.Text.Encoding]
 
 if (-not (Test-Path -LiteralPath $application)) { throw 'Candidate is absent from Program Files' }
 & $helper check
-if ($LASTEXITCODE -ne 5) { throw 'Service accepted a request from outside the installed GUI' }
+if ($LASTEXITCODE -ne 5) { throw "Expected an explicit rejection for a request from outside the installed GUI. Exit code: $LASTEXITCODE" }
 
 $fixtureId = [Guid]::NewGuid().ToString('N')
 $account = 'LevikQA-' + $fixtureId.Substring(0, 10)
@@ -75,6 +75,10 @@ try {
             (Select-String -LiteralPath $log -SimpleMatch 'Levik VPN network service ready' -Quiet)) {
             [IO.File]::WriteAllText($result, 'OK')
             exit 0
+        }
+        if (Test-Path -LiteralPath $log) {
+            $failure = Select-String -LiteralPath $log -Pattern 'Levik VPN network service unavailable \(code [0-9]+\)' | Select-Object -First 1
+            if ($failure) { throw $failure.Matches[0].Value }
         }
         Start-Sleep -Milliseconds 500
     } while ((Get-Date) -lt $until)
