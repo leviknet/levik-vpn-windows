@@ -43,4 +43,55 @@ $helper = Join-Path $machineRoot 'resources\kill-switch\levik-vpn-service.exe'
 if (-not (Test-Path -LiteralPath $application)) { throw 'Candidate is absent from Program Files' }
 & $helper check
 if ($LASTEXITCODE -ne 5) { throw 'Service accepted a request from outside the installed GUI' }
-Write-Host 'Windows installer preserved per-user data and started the service with restricted access.'
+
+$task = 'LevikInstallerUpgrade-' + [Guid]::NewGuid().ToString('N')
+$result = Join-Path $env:RUNNER_TEMP "$task.txt"
+$identity = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
+$launcher = @'
+$ErrorActionPreference = 'Stop'
+$result = '__RESULT__'
+$app = '__APPLICATION__'
+$process = $null
+try {
+    $principal = [System.Security.Principal.WindowsPrincipal]::new(
+        [System.Security.Principal.WindowsIdentity]::GetCurrent())
+    if ($principal.IsInRole([System.Security.Principal.WindowsBuiltInRole]::Administrator) -or
+        (Get-Process -Id $PID).SessionId -eq 0) { throw 'The test process is not an interactive standard user' }
+    $process = Start-Process -FilePath $app -PassThru
+    $log = Join-Path $env:APPDATA 'Levik VPN\logs\levik-vpn.log'
+    $until = (Get-Date).AddSeconds(45)
+    do {
+        $process.Refresh()
+        if ($process.HasExited) { throw 'GUI exited before initializing the network service' }
+        if ((Test-Path -LiteralPath $log) -and
+            (Select-String -LiteralPath $log -SimpleMatch 'Levik VPN network service ready' -Quiet)) {
+            [IO.File]::WriteAllText($result, 'OK')
+            exit 0
+        }
+        Start-Sleep -Milliseconds 500
+    } while ((Get-Date) -lt $until)
+    throw 'The installed GUI did not authenticate to the network service'
+} catch {
+    [IO.File]::WriteAllText($result, $_.Exception.Message)
+    exit 1
+} finally {
+    if ($null -ne $process -and -not $process.HasExited) { Stop-Process -Id $process.Id -ErrorAction SilentlyContinue }
+}
+'@
+$launcher = $launcher.Replace('__RESULT__', $result.Replace("'", "''")).Replace('__APPLICATION__', $application.Replace("'", "''"))
+$encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($launcher))
+$powerShell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+$action = New-ScheduledTaskAction -Execute $powerShell -Argument "-NoProfile -NonInteractive -EncodedCommand $encoded"
+$principal = New-ScheduledTaskPrincipal -UserId $identity -LogonType Interactive -RunLevel Limited
+try {
+    $null = Register-ScheduledTask -TaskName $task -Action $action -Principal $principal
+    Start-ScheduledTask -TaskName $task
+    $until = (Get-Date).AddSeconds(65)
+    while (-not (Test-Path -LiteralPath $result) -and (Get-Date) -lt $until) { Start-Sleep -Milliseconds 500 }
+    if (-not (Test-Path -LiteralPath $result)) { throw 'Interactive standard-user launch did not return a result' }
+    $status = Get-Content -LiteralPath $result -Raw
+    if ($status -ne 'OK') { throw $status }
+} finally {
+    Unregister-ScheduledTask -TaskName $task -Confirm:$false -ErrorAction SilentlyContinue
+}
+Write-Host 'Windows upgrade preserved per-user data and the unelevated installed GUI authenticated to the restricted network service.'

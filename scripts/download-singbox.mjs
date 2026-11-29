@@ -27,22 +27,19 @@ try {
   const archive = join(work, asset);
   await writeFile(archive, bytes);
   if (process.platform === "win32") {
-    await execFileAsync("powershell.exe", [
-      "-NoProfile",
-      "-Command",
-      `Expand-Archive -LiteralPath '${archive}' -DestinationPath '${work}' -Force`,
-    ]);
+    const tar = join(process.env.SystemRoot ?? "C:\\Windows", "System32", "tar.exe");
+    await execFileAsync(tar, ["-xf", archive, "-C", work]);
   } else {
     await execFileAsync("unzip", ["-q", archive, "-d", work]);
   }
   const unpacked = join(work, `sing-box-${version}-windows-amd64`);
+  const binary = await readFile(join(unpacked, "sing-box.exe"));
+  if (binary.subarray(0, 2).toString("latin1") !== "MZ") throw new Error("sing-box.exe is not a Windows executable");
   await rm(vendorDir, { recursive: true, force: true });
   await mkdir(vendorDir, { recursive: true });
   await copyFile(join(unpacked, "sing-box.exe"), join(vendorDir, "sing-box.exe"));
   await copyFile(join(unpacked, "LICENSE"), join(vendorDir, "LICENSE"));
   await writeFile(join(vendorDir, "VERSION"), `v${version}\nSHA256 ${sha256}\n`);
-  const binary = await readFile(join(vendorDir, "sing-box.exe"));
-  if (binary.subarray(0, 2).toString("latin1") !== "MZ") throw new Error("sing-box.exe is not a Windows executable");
 } finally {
   await rm(work, { recursive: true, force: true });
 }
