@@ -1,10 +1,11 @@
 import { createHash } from "node:crypto";
 import { createWriteStream } from "node:fs";
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { pipeline } from "node:stream/promises";
 import { Readable } from "node:stream";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
+import { join } from "node:path";
 import { buildPatchedXray, XRAY_BUILD_MARKER, XRAY_VERSION } from "./build-xray.mjs";
 
 const execFileAsync = promisify(execFile);
@@ -37,13 +38,13 @@ if (!digestText.toLowerCase().includes(sha256)) {
 }
 
 if (process.platform === "win32") {
-  await execFileAsync("powershell.exe", [
-    "-NoProfile",
-    "-Command",
-    `Expand-Archive -LiteralPath '${archive}' -DestinationPath '${vendorDir}' -Force`,
-  ]);
+  const tar = join(process.env.SystemRoot ?? "C:\\Windows", "System32", "tar.exe");
+  await execFileAsync(tar, ["-xf", archive, "-C", vendorDir]);
 } else {
   await execFileAsync("unzip", ["-q", archive, "-d", vendorDir]);
+}
+for (const required of ["geoip.dat", "geosite.dat", "wintun.dll"]) {
+  if (!(await stat(join(vendorDir, required))).isFile()) throw new Error(`Xray archive lacks ${required}`);
 }
 
 await buildPatchedXray(vendorDir);

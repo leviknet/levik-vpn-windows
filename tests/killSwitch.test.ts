@@ -2,6 +2,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { WindowsKillSwitch } from "../src/main/windows/killSwitch";
 import type { KillSwitchCommandRunner } from "../src/main/windows/killSwitch";
 
+vi.mock("electron", () => ({ app: { isPackaged: false } }));
+
 function recordingRunner(
   commands: string[][],
   results: number[] = [],

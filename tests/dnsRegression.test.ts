@@ -1,7 +1,7 @@
-import { execFileSync, spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { spawn, spawnSync, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { createSocket, type Socket } from "node:dgram";
 import { once } from "node:events";
-import { resolve } from "node:path";
+import { dirname, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { prepareTunnelProfile } from "../src/main/vpn/tunnelProfile";
 import { buildXrayConfig } from "../src/main/vpn/xrayConfig";
@@ -52,17 +52,21 @@ async function query(port: number, type: number): Promise<Buffer> {
 
 async function ready(child: ChildProcessWithoutNullStreams): Promise<void> {
   await new Promise<void>((resolveReady, reject) => {
+    let report = "";
     const timer = setTimeout(() => finish(new Error("Test core did not start")), 5_000);
-    const output = (data: Buffer): void => { if (data.toString().includes("started")) finish(); };
-    const failed = (): void => finish(new Error("Test core exited before startup"));
+    const record = (data: Buffer): void => { report = (report + data.toString()).slice(-2_000); };
+    const output = (data: Buffer): void => { record(data); if (report.includes("started")) finish(); };
+    const failed = (): void => finish(new Error(`Test core exited before startup: ${report}`));
     const finish = (error?: Error): void => {
       clearTimeout(timer);
       child.stdout.off("data", output);
+      child.stderr.off("data", record);
       child.off("exit", failed);
       child.off("error", failed);
       if (error) reject(error); else resolveReady();
     };
     child.stdout.on("data", output);
+    child.stderr.on("data", record);
     child.once("exit", failed);
     child.once("error", failed);
   });
@@ -114,9 +118,12 @@ describe("DNS regression", () => {
     for (const routingMode of ["global", "bypassRu", "blockedOnly"] as const) {
       for (const useDoh of [true, false]) {
         const candidate = buildXrayConfig(prepared, server, { ...settings, routingMode, useDoh });
-        expect(() => execFileSync(executable, ["run", "-test", "-format", "json", "-config", "stdin:"], {
-          input: JSON.stringify(candidate), timeout: 5_000, stdio: "pipe",
-        })).not.toThrow();
+        const result = spawnSync(executable, ["run", "-test", "-format", "json", "-config", "stdin:"], {
+          input: JSON.stringify(candidate), timeout: 5_000, encoding: "utf8",
+          env: { ...process.env, XRAY_LOCATION_ASSET: process.env.XRAY_LOCATION_ASSET ?? dirname(executable) },
+        });
+        expect(result.error).toBeUndefined();
+        expect(result.status, `${routingMode}, DoH ${useDoh}: ${result.stdout} ${result.stderr}`).toBe(0);
       }
     }
   });
@@ -154,7 +161,10 @@ describe("DNS regression", () => {
         : outbound.protocol === "freedom" ? { tag: outbound.tag, protocol: "blackhole" } : outbound);
       const executable = process.env.LEVIK_TEST_XRAY ?? (process.platform === "win32"
         ? resolve("vendor/xray/windows-x64/xray.exe") : resolve(`vendor/xray/darwin-${process.arch}/xray`));
-      core = spawn(executable, ["run", "-format", "json", "-config", "stdin:"], { stdio: "pipe" });
+      core = spawn(executable, ["run", "-format", "json", "-config", "stdin:"], {
+        stdio: "pipe",
+        env: { ...process.env, XRAY_LOCATION_ASSET: process.env.XRAY_LOCATION_ASSET ?? dirname(executable) },
+      });
       const started = ready(core);
       core.stdin.end(JSON.stringify(config));
       await started;

@@ -71,7 +71,13 @@ it.each([2, 4])("duplicates through %i authenticated Xray paths and keeps one ga
     await send("before-loss");
     await new Promise<void>((done) => setTimeout(done, 50));
     expect(client.snapshot().duplicateReplies).toBeGreaterThan(0);
-    enabled.fill(false, 0, pathCount - 1);
+    const routes = client.snapshot().paths;
+    expect(routes.filter((route) => route.responding)).toHaveLength(pathCount);
+    // Only the selected routes carry copies. Leave one such route alive
+    // when testing whether replication survives immediate loss of its peers.
+    const survivor = routes.find((route) => route.active)?.routeIndex;
+    expect(survivor).toBeDefined();
+    for (const index of enabled.keys()) enabled[index] = index === survivor;
     await send("after-loss"); await send("still-same-flow");
     expect(requests).toEqual(["before-loss", "after-loss", "still-same-flow"]);
     expect(received).toEqual(requests); expect(sourcePorts.size).toBe(1);
