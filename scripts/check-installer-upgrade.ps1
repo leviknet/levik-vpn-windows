@@ -69,7 +69,7 @@ try {
     $until = (Get-Date).AddSeconds(45)
     do {
         $process.Refresh()
-        if ($process.HasExited) { throw 'GUI exited before initializing the network service' }
+        if ($process.HasExited) { throw "GUI exited before initializing the network service. Exit code: $($process.ExitCode)" }
         if ((Test-Path -LiteralPath $log) -and
             (Test-Path -LiteralPath $identityFile) -and
             (Select-String -LiteralPath $log -SimpleMatch 'Levik VPN network service ready' -Quiet)) {
@@ -91,7 +91,6 @@ try {
 }
 '@
 $launcher = $launcher.Replace('__RESULT__', $result.Replace("'", "''")).Replace('__APPLICATION__', $application.Replace("'", "''"))
-$encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($launcher))
 $powerShell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
 $password = ConvertTo-SecureString ([Guid]::NewGuid().ToString('N') + 'Aa9!') -AsPlainText -Force
 $localUser = New-LocalUser -Name $account -Password $password
@@ -99,14 +98,16 @@ $launch = $null
 try {
     Add-LocalGroupMember -SID 'S-1-5-32-545' -Member $localUser
     $null = New-Item -ItemType Directory -Path $fixture
+    $launchScript = Join-Path $fixture 'launch.ps1'
+    Set-Content -LiteralPath $launchScript -Value $launcher -Encoding utf8BOM
     & icacls.exe $fixture /grant ("*{0}:(OI)(CI)(M)" -f $localUser.SID.Value) /Q
     if ($LASTEXITCODE -ne 0) { throw 'Could not give the fixture user access to its result directory' }
     $credential = [pscredential]::new("$env:COMPUTERNAME\$account", $password)
-    # GitHub's host account is an administrator with UAC disabled.
-    # Use a real standard account in the existing interactive session.
+    # The host runs as an administrator. Start the script as the standard user
+    # with a short command line for CreateProcessWithLogonW.
     $launchOptions = @{
         FilePath = $powerShell
-        ArgumentList = "-NoProfile -NonInteractive -EncodedCommand $encoded"
+        ArgumentList = ('-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "{0}"' -f $launchScript)
         Credential = $credential
         LoadUserProfile = $true
         WorkingDirectory = $fixture
