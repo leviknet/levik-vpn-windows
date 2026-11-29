@@ -1,10 +1,9 @@
-import { readFile, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { spawn } from "node:child_process";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
-
-const preflight = await readFile(new URL("../build/check-installation.ps1", import.meta.url), "utf8");
-const encodedPreflight = Buffer.from(preflight, "utf16le").toString("base64");
+import { tmpdir } from "node:os";
+import { gzipSync } from "node:zlib";
 
 const require = createRequire(import.meta.url);
 const template = join(dirname(require.resolve("app-builder-lib/package.json")), "templates", "nsis", "installSection.nsh");
@@ -15,13 +14,31 @@ if ([...original.matchAll(legacy)].length !== 1) throw new Error("The pinned NSI
 // A machine installer cannot run a previous per-user uninstaller elevated.
 // Leave its files and the existing per-user profile intact.
 const confined = original.replace(legacy, "; Never execute HKCU uninstall commands from the machine installer.");
+const preflight = await readFile(new URL("../build/check-installation.ps1", import.meta.url));
+const compressed = gzipSync(preflight).toString("base64");
+const launch = [
+  "$ErrorActionPreference = 'Stop'",
+  `$data = [IO.MemoryStream]::new([Convert]::FromBase64String('${compressed}'))`,
+  "$stream = [IO.Compression.GZipStream]::new($data, [IO.Compression.CompressionMode]::Decompress)",
+  "& ([scriptblock]::Create([IO.StreamReader]::new($stream).ReadToEnd()))",
+].join("\n");
+const encodedPreflight = Buffer.from(launch, "utf16le").toString("base64");
+if (encodedPreflight.length > 3900) throw new Error("The compiled NSIS preflight command exceeds its safe length");
+const temp = await mkdtemp(join(tmpdir(), "levik-nsis-"));
+const include = join(temp, "preflight.nsh");
 try {
+  // The command is part of the installer. Elevated execution never reads a
+  // PowerShell script from a directory writable by the current user.
+  await writeFile(include, `!define LEVIK_NSIS_CHECK "${encodedPreflight}"\n`);
   await writeFile(template, confined);
   await new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [builder, "--win", "nsis", "--x64", ...process.argv.slice(2)], { stdio: "inherit", env: { ...process.env, LEVIK_NSIS_CHECK: encodedPreflight } });
+    const child = spawn(process.execPath, [builder, "--win", "nsis", "--x64", ...process.argv.slice(2)], {
+      stdio: "inherit", env: { ...process.env, LEVIK_NSIS_CHECK_INCLUDE: include },
+    });
     child.once("error", reject);
     child.once("exit", (code) => code === 0 ? resolve() : reject(new Error(`NSIS packaging exited with code ${code}`)));
   });
 } finally {
-  await writeFile(template, original);
+  try { await writeFile(template, original); }
+  finally { await rm(temp, { recursive: true, force: true }); }
 }

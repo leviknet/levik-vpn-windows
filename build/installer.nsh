@@ -1,3 +1,5 @@
+!include "$%LEVIK_NSIS_CHECK_INCLUDE%"
+
 ; Levik's own Xray or sing-box left running after a crash keeps their files
 ; locked, so an update could not replace the core. Only processes next to
 ; this app's executable are ended; another VPN's xray.exe is left alone.
@@ -19,12 +21,22 @@
     SetErrorLevel 21
     Quit
   ${EndIf}
-  ClearErrors
-  ExecWait '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -EncodedCommand "$%LEVIK_NSIS_CHECK%"' $R0
-  ${If} ${Errors}
-  ${OrIf} $R0 != 0
+  StrCpy $R2 "$SYSDIR\WindowsPowerShell\v1.0\powershell.exe"
+  ${If} ${FileExists} "$WINDIR\Sysnative\WindowsPowerShell\v1.0\powershell.exe"
+    StrCpy $R2 "$WINDIR\Sysnative\WindowsPowerShell\v1.0\powershell.exe"
+  ${EndIf}
+  nsExec::ExecToStack /TIMEOUT=30000 '"$R2" -NoProfile -NonInteractive -EncodedCommand ${LEVIK_NSIS_CHECK}'
+  Pop $R0
+  Pop $R1
+  ${If} $R0 != 0
     MessageBox MB_OK|MB_ICONSTOP "Levik VPN: installation directory permissions could not be verified." /SD IDOK
-    SetErrorLevel 22
+    ${If} $R0 == "error"
+      SetErrorLevel 26
+    ${ElseIf} $R0 == "timeout"
+      SetErrorLevel 27
+    ${Else}
+      SetErrorLevel 22
+    ${EndIf}
     Quit
   ${EndIf}
   !insertmacro stopLevikCores
