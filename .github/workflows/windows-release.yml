@@ -41,6 +41,10 @@ jobs:
       - name: Verify the embedded installer preflight under Windows PowerShell
         run: node scripts/package-nsis.mjs --verify-preflight
 
+      - name: Verify the runner can launch an interactive standard user
+        shell: pwsh
+        run: ./scripts/check-standard-launch.ps1
+
       - uses: actions/setup-go@v6
         with:
           go-version: '1.26.8'
@@ -88,12 +92,6 @@ jobs:
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
 
-      - name: Verify upgrade from the published Windows installer
-        shell: pwsh
-        env:
-          VERSION: ${{ steps.version.outputs.version }}
-        run: ./scripts/check-installer-upgrade.ps1 -Candidate "release/LevikVPN-Windows-$env:VERSION-x64.exe"
-
       - name: Prepare release files
         shell: pwsh
         env:
@@ -122,6 +120,12 @@ jobs:
             release/SHA256SUMS.txt
           if-no-files-found: error
           retention-days: 14
+
+      - name: Verify upgrade from the published Windows installer
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: ./scripts/check-installer-upgrade.ps1 -Candidate "release/LevikVPN-Windows-$env:VERSION-x64.exe"
 
   release:
     name: Publish GitHub Release
