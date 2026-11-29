@@ -25,7 +25,7 @@ export function renderGuestScreen(root: HTMLElement, snapshot: AppSnapshot, run:
         <li>Нажмите «Подключиться через телефон». Windows-клиент должен быть запущен от имени администратора, чтобы создать системный туннель и защиту от прямого выхода.</li>
         <li>Дождитесь сообщения о подключении. Телефон должен оставаться рядом, с включёнными VPN и раздачей. При потере связи вернитесь к его Wi-Fi и нажмите «Повторить подключение».</li>
       </ol>
-      ${snapshot.elevated === false ? `<p class="guest-hint" role="alert">Приложению нужны права администратора. Завершите его и запустите Levik VPN от имени администратора.</p>` : ""}
+      ${snapshot.networkService === "unavailable" ? `<p class="guest-hint" role="alert">Служба Levik VPN недоступна. Повторите установку приложения для всех пользователей Windows.</p>` : !snapshot.networkService && snapshot.elevated === false ? `<p class="guest-hint" role="alert">Приложению нужны права администратора. Завершите его и запустите Levik VPN от имени администратора.</p>` : ""}
       <label class="guest-input-label" for="guest-invite">Гостевое приглашение</label>
       <textarea id="guest-invite" class="guest-invite" rows="3" maxlength="${GUEST_INVITE_MAX_LENGTH}" spellcheck="false" autocomplete="off" placeholder="levik-share://v1/…" ${snapshot.busy ? "disabled" : ""}></textarea>
       <p class="guest-hint">Приглашение содержит временный ключ доступа. Любой, кто получит его и подключится к сети телефона, сможет использовать доступ до окончания сеанса. Не публикуйте его.</p>

@@ -308,6 +308,17 @@ describe("alternate XHTTP Mux", () => {
     source: { mediaType: "text/plain", content },
   })), "subscription-1");
 
+  it("applies a configured XHTTP hint without changing the endpoint or TLS name", () => {
+    const host = "edge.example";
+    const profile = prepare(link(host, "xhttp"));
+    const server = profile.servers[0]!;
+    const config = buildXrayConfig(profile, server, settings, undefined, undefined, [host]);
+    expect(config).toHaveProperty("outbounds.0.mux", { enabled: true, concurrency: 1 });
+    expect(config).toHaveProperty("outbounds.0.settings.vnext.0.address", host);
+    expect(config).toHaveProperty("outbounds.0.streamSettings.tlsSettings.serverName", host);
+    expect(server.outbound).not.toHaveProperty("mux");
+  });
+
   it.each(["xhttp", "splithttp"])("enables Mux for an alternate %s share link without mutating the profile", (network) => {
     const profile = prepare(link(alternateHost, network));
     const original = structuredClone(profile);

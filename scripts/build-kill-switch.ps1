@@ -56,3 +56,15 @@ try {
   & $executable game-probe 127.0.0.1 1.1.1.1 0 2>$null
   if ($LASTEXITCODE -ne 87) { throw "Game probe did not reject an invalid TTL" }
 } finally { $ErrorActionPreference = "Stop" }
+
+$serviceSource = Join-Path $PSScriptRoot "..\native\service"
+$serviceExecutable = Join-Path $outputDirectory "levik-vpn-service.exe"
+Push-Location $serviceSource
+try {
+  go test -mod=readonly ./...
+  if ($LASTEXITCODE -ne 0) { throw "Network service tests failed" }
+  go build -mod=readonly -trimpath -buildvcs=false -o $serviceExecutable .
+  if ($LASTEXITCODE -ne 0) { throw "Network service build failed" }
+} finally {
+  Pop-Location
+}

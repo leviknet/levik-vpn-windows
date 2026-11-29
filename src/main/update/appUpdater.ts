@@ -2,6 +2,12 @@ import { EventEmitter } from "node:events";
 import { app } from "electron";
 import { autoUpdater } from "electron-updater";
 import type { AppSnapshot } from "../../shared/contracts";
+import { serviceEndpoints } from "../platform/serviceEndpoints";
+import { releaseDecision, type ManagedRelease } from "./releaseControl";
+
+const STABLE_PATH = "/downloads/windows/stable";
+const PRIMARY_FEED = `https://leviknet.org${STABLE_PATH}`;
+const CHANNEL_FILE = "latest.yml";
 
 type UpdateSnapshot = AppSnapshot["update"];
 
@@ -15,27 +21,30 @@ interface AppUpdaterEvents {
 const PERIODIC_CHECK_MS = 4 * 60 * 60_000;
 
 export class AppUpdater extends EventEmitter<AppUpdaterEvents> {
+  private readonly updateUrlOverride = process.env.LEVIK_UPDATE_URL;
+  private checking: Promise<void> | null = null;
+  private checkingManaged = false;
+  private feed = PRIMARY_FEED;
   private state: UpdateSnapshot = { status: "idle", version: null, progress: null, message: null };
   private periodicTimer: ReturnType<typeof setInterval> | null = null;
 
-  constructor() {
+  constructor(private readonly installationId?: () => string) {
     super();
     autoUpdater.autoDownload = false;
     autoUpdater.autoInstallOnAppQuit = false;
     autoUpdater.allowPrerelease = false;
-    const updateUrlOverride = process.env.LEVIK_UPDATE_URL;
-    if (updateUrlOverride) autoUpdater.setFeedURL({ provider: "generic", url: updateUrlOverride });
+    if (this.updateUrlOverride) autoUpdater.setFeedURL({ provider: "generic", url: this.updateUrlOverride });
     autoUpdater.on("checking-for-update", () => this.patch({ status: "checking", message: "Проверяем обновления…" }));
     autoUpdater.on("update-available", (info) => {
-      // A later silent check must not hide a download or a ready installer.
-      if (["downloading", "downloaded", "installing"].includes(this.state.status)) return;
-      this.patch({ status: "available", version: info.version, progress: 0, message: `Доступна версия ${info.version}` });
-      this.emit("available", info.version);
+      if (this.checkingManaged || ["downloading", "downloaded", "installing"].includes(this.state.status)) return;
+      this.showAvailable(info.version, null);
     });
-    autoUpdater.on("update-not-available", () => this.patch({ status: "upToDate", version: app.getVersion(), progress: null, message: "Установлена актуальная версия" }));
+    autoUpdater.on("update-not-available", () => { if (!this.checkingManaged) this.showUpToDate(); });
     autoUpdater.on("download-progress", (progress) => this.patch({ status: "downloading", progress: Math.round(progress.percent), message: "Загрузка обновления…" }));
     autoUpdater.on("update-downloaded", (info) => this.patch({ status: "downloaded", version: info.version, progress: 100, message: "Обновление готово к установке" }));
-    autoUpdater.on("error", (error) => this.patch({ status: "error", progress: null, message: safeUpdateError(error) }));
+    autoUpdater.on("error", (error) => {
+      if (!this.checking) this.patch({ status: "error", progress: null, message: safeUpdateError(error) });
+    });
   }
 
   startPeriodicChecks(): void {
@@ -56,11 +65,76 @@ export class AppUpdater extends EventEmitter<AppUpdaterEvents> {
       if (!silent) this.patch({ status: "upToDate", version: app.getVersion(), progress: null, message: "Обновления проверяются только в установленной сборке" });
       return;
     }
-    try {
-      await autoUpdater.checkForUpdates();
-    } catch (error) {
-      if (!silent) this.patch({ status: "error", progress: null, message: safeUpdateError(error) });
+    if (["downloading", "downloaded", "installing"].includes(this.state.status)) return;
+    this.checking ??= this.checkFeeds(silent).finally(() => { this.checking = null; });
+    return this.checking;
+  }
+
+  private async checkFeeds(silent: boolean): Promise<void> {
+    const endpoints = serviceEndpoints();
+    const mirrors = this.updateUrlOverride ? [] : endpoints.updateOrigins ?? [];
+    if (!this.updateUrlOverride && endpoints.desktopReleaseControl && await this.checkManagedRelease(mirrors)) return;
+    const feeds = mirrors.length ? await reachableFeeds(mirrors, STABLE_PATH) : [];
+    let error: unknown;
+    for (const feed of feeds.length ? feeds : [PRIMARY_FEED]) {
+      this.setFeed(feed);
+      try {
+        await autoUpdater.checkForUpdates();
+        return;
+      } catch (failed) {
+        error = failed;
+      }
     }
+    if (!silent || this.state.status === "checking") {
+      this.patch({ status: "error", progress: null, message: safeUpdateError(error) });
+    }
+  }
+
+  private async checkManagedRelease(mirrors: readonly string[]): Promise<boolean> {
+    this.checkingManaged = true;
+    this.patch({ status: "checking", message: "Проверяем обновления…" });
+    try {
+      const decision = await releaseDecision(app.getVersion(), this.installationId?.());
+      if (!decision.configured) return false;
+      const release = decision.update;
+      if (!release) {
+        this.showUpToDate("Для этого устройства пока нет обновлений");
+        return true;
+      }
+      for (const feed of await reachableFeeds(mirrors, release.feedPath)) {
+        try {
+          this.setFeed(feed);
+          const result = await autoUpdater.checkForUpdates();
+          if (!result || result.updateInfo.version !== release.version) continue;
+          if (result.isUpdateAvailable) this.showAvailable(result.updateInfo.version, release);
+          else this.showUpToDate();
+          return true;
+        } catch { /* Try the next approved feed. */ }
+      }
+      this.patch({ status: "error", version: null, progress: null, message: "Файлы обновления недоступны", required: release.required });
+      return true;
+    } catch {
+      this.patch({ status: "error", version: null, progress: null, message: "Не удалось проверить доступность обновления" });
+      return true;
+    } finally {
+      this.checkingManaged = false;
+    }
+  }
+
+  private setFeed(url: string): void {
+    if (this.updateUrlOverride || url === this.feed) return;
+    autoUpdater.setFeedURL({ provider: "generic", url });
+    this.feed = url;
+  }
+
+  private showUpToDate(message = "Установлена актуальная версия"): void {
+    this.patch({ status: "upToDate", version: app.getVersion(), progress: null, message, required: false, releaseTitle: null, releaseNotes: null });
+  }
+
+  private showAvailable(version: string, release: ManagedRelease | null): void {
+    this.patch({ status: "available", version, progress: 0, message: `Доступна версия ${version}`,
+      required: release?.required ?? false, releaseTitle: release?.title ?? null, releaseNotes: release?.notes ?? null });
+    this.emit("available", version);
   }
 
   async download(): Promise<void> {
@@ -91,6 +165,22 @@ export class AppUpdater extends EventEmitter<AppUpdaterEvents> {
     this.state = { ...this.state, ...patch };
     this.emit("changed", this.snapshot());
   }
+}
+
+/** Probe the approved metadata paths together; redirect targets follow the stable download service. */
+async function reachableFeeds(origins: readonly string[], path: string): Promise<string[]> {
+  const feeds = [...new Set(["https://leviknet.org", ...origins])].map((origin) => `${origin}${path}`);
+  const signal = AbortSignal.timeout(4_500);
+  const reachable = await Promise.all(feeds.map(async (feed) => {
+    try {
+      const response = await fetch(`${feed}/${CHANNEL_FILE}`, { credentials: "omit", cache: "no-store", signal });
+      void response.body?.cancel().catch(() => {});
+      return response.status === 200 && !response.headers.get("content-type")?.toLowerCase().includes("text/html");
+    } catch {
+      return false;
+    }
+  }));
+  return feeds.filter((_, index) => reachable[index]);
 }
 
 function safeUpdateError(error: unknown): string {

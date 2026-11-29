@@ -71,6 +71,14 @@ app.on("before-quit", (event) => {
   if (quitting || !controller) return;
   event.preventDefault();
   quitting = true;
+  if (controller.hasUpdateReadyOnQuit()) {
+    void controller.installUpdate().catch(() => {
+      quitting = false;
+      showWindow();
+      dialog.showErrorBox("Обновление не установлено", "Повторите установку на Главной или отключите обновления при выходе в настройках.");
+    });
+    return;
+  }
   void controller.shutdown().then(() => app.quit()).catch(() => {
     quitting = false;
     showWindow();
@@ -128,19 +136,61 @@ function updateTray(snapshot?: AppSnapshot): void {
   if (!tray) return;
   const status = snapshot?.status ?? "disconnected";
   const server = snapshot?.servers.find((item) => item.id === snapshot.selectedServerId);
-  const key = `${status}\0${server?.id ?? ""}`;
+  const favorites = new Set(snapshot?.settings.favoriteServerIds ?? []);
+  const countries = [...new Set((snapshot?.servers ?? []).filter((item) => favorites.has(item.id))
+    .map((item) => item.countryCode.toUpperCase()).filter((code) => /^[A-Z]{2}$/.test(code)))];
+  const available = snapshot?.sessionAvailable === true && !snapshot.guest;
+  const key = JSON.stringify([status, server?.id, snapshot?.settings.routingMode, countries, available, snapshot?.pauseUntil]);
   if (key === lastTrayKey) return;
   lastTrayKey = key;
   tray.setImage(trayIcon(status));
   const statusText = trayStatus(status);
   tray.setToolTip(`Levik VPN — ${statusText}${server ? ` · ${server.name}` : ""}`);
   const transitional = ["connecting", "reconnecting", "disconnecting"].includes(status);
+  const actions: Electron.MenuItemConstructorOptions[] = [];
+  if (available && snapshot) {
+    if (snapshot.pauseUntil) {
+      const time = new Intl.DateTimeFormat("ru", { hour: "2-digit", minute: "2-digit" }).format(snapshot.pauseUntil);
+      actions.push({ label: `Пауза до ${time}`, enabled: false });
+    } else if (status === "connected") {
+      actions.push({
+        label: "Пауза VPN",
+        submenu: ([15, 60] as const).map((minutes) => ({
+          label: minutes === 15 ? "На 15 минут" : "На 1 час",
+          click: () => runTrayAction(() => controller?.pauseVpn(minutes)),
+        })),
+      });
+    }
+    const labels = new Intl.DisplayNames(["ru"], { type: "region" });
+    if (countries.length) {
+      actions.push({
+        label: "Избранные страны",
+        enabled: !transitional,
+        submenu: countries.map((country) => ({
+          label: labels.of(country) ?? country,
+          click: () => runTrayAction(() => controller?.chooseCountry(country)),
+        })),
+      });
+    }
+    const modes = [
+      ["global", "Весь трафик"], ["bypassRu", "Сайты вне России"], ["blockedOnly", "Выбранные сайты"],
+    ] as const;
+    actions.push({
+      label: "Режим VPN",
+      enabled: !transitional,
+      submenu: modes.map(([routingMode, label]) => ({
+        label, type: "radio", checked: snapshot.settings.routingMode === routingMode,
+        click: () => runTrayAction(() => controller?.updateSettings({ routingMode })),
+      })),
+    });
+  }
   tray.setContextMenu(Menu.buildFromTemplate([
     { label: mainWindow?.isVisible() ? "Скрыть Levik VPN" : "Открыть Levik VPN", click: () => toggleWindow() },
     { type: "separator" },
     { label: "Подключить", enabled: !transitional && status !== "connected", click: () => runTrayAction(() => controller?.connect()) },
     { label: "Отключить", enabled: ["connecting", "connected", "reconnecting", "error"].includes(status), click: () => runTrayAction(() => controller?.disconnect()) },
     { type: "separator" },
+    ...actions,
     { label: "Мои правила…", click: () => runTrayAction(() => (controller ? openCabinet(controller, "/dashboard/rules") : undefined)) },
     { type: "separator" },
     { label: "Выход", click: requestQuit },

@@ -5,7 +5,7 @@ import { pipeline } from "node:stream/promises";
 import { Readable } from "node:stream";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { buildPatchedXray, XRAY_VERSION } from "./build-xray.mjs";
+import { buildPatchedXray, XRAY_BUILD_MARKER, XRAY_VERSION } from "./build-xray.mjs";
 
 const execFileAsync = promisify(execFile);
 const version = process.env.LEVIK_XRAY_VERSION ?? XRAY_VERSION;
@@ -47,7 +47,7 @@ if (process.platform === "win32") {
 }
 
 await buildPatchedXray(vendorDir);
-await writeFile(`${vendorDir}/VERSION`, `${version}+levik-process-v1\n`);
+await writeFile(`${vendorDir}/VERSION`, `${version}+${XRAY_BUILD_MARKER}\n`);
 await rm(archive, { force: true });
 await rm(`${archive}.dgst`, { force: true });
 console.log(`Verified ${asset} ${version} (${sha256})`);

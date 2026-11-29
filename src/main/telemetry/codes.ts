@@ -5,27 +5,7 @@ export type ProtocolName =
   | "vless-reality" | "vless-xhttp" | "vless-ws" | "vless-grpc" | "vless-tcp"
   | "hysteria2" | "tuic" | "trojan" | "shadowsocks" | "relay" | "yandex" | "other";
 
-/** Health probe failure code for an error raised by a socket or TLS layer. */
-export function probeErrorCode(error: unknown): string {
-  const code = typeof error === "object" && error !== null && "code" in error && typeof error.code === "string"
-    ? error.code
-    : "";
-  switch (code) {
-    case "ECONNREFUSED":
-      return "refused";
-    case "ECONNRESET":
-    case "EPIPE":
-    case "ECONNABORTED":
-      return "reset";
-    case "ETIMEDOUT":
-      return "timeout";
-    case "ENOTFOUND":
-    case "EAI_AGAIN":
-      return "dns";
-  }
-  if (/^ERR_(TLS|SSL)|CERT|^UNABLE_TO_VERIFY|SELF_SIGNED/.test(code)) return "tls";
-  return "other";
-}
+export { probeErrorCode } from "../../desktop-core/main/telemetry/probeErrorCode";
 
 const CORE_LOG_PATTERNS: ReadonlyArray<readonly [RegExp, string]> = [
   [/only one usage of each socket address|address already in use|access a socket in a way forbidden/i, "port_unavailable"],

@@ -1,0 +1,59 @@
+import { execFile } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { dirname, join } from "node:path";
+import { app } from "electron";
+import { compiledServiceRoutes, type ServiceRouteAuth } from "../vpn/serviceRoutes";
+import { TUNNEL_HEALTH_TAG } from "../vpn/tunnelHealth";
+import { windowsHelperPath } from "./helperPath";
+
+export const NETWORK_SERVICE_UNAVAILABLE = "Служба Levik VPN недоступна. Повторите установку приложения для всех пользователей Windows.";
+
+type ServiceCommand = "check" | "core-stop" | "guard-status" | "guard-enable" | "guard-allow-tunnel" | "guard-disable" | "dns-enable" | "dns-disable";
+
+export function usesNetworkService(): boolean {
+  return process.platform === "win32" && app.isPackaged;
+}
+
+export function networkServicePath(): string {
+  return join(dirname(windowsHelperPath()), "levik-vpn-service.exe");
+}
+
+export function runNetworkService(command: ServiceCommand): Promise<{ exitCode: number; errorText: string }> {
+  return new Promise((resolve) => {
+    execFile(networkServicePath(), [command], { windowsHide: true, timeout: 23_000, maxBuffer: 4096 }, (error) => {
+      const exitCode = error ? typeof error.code === "number" ? error.code : 1062 : 0;
+      resolve({ exitCode, errorText: exitCode === 1062 ? NETWORK_SERVICE_UNAVAILABLE : "" });
+    });
+  });
+}
+
+export async function updateWindowsDnsPolicy(enabled: boolean): Promise<void> {
+  const result = await runNetworkService(enabled ? "dns-enable" : "dns-disable");
+  if (result.exitCode !== 0) throw new Error(result.errorText || "Не удалось применить политику DNS Windows.");
+}
+
+/** The service never exposes a privileged RoutingService on an unauthenticated listener. */
+export function networkServiceConfig(
+  original: Record<string, unknown>,
+  bound: Record<string, unknown>,
+): { config: Record<string, unknown>; auth: ServiceRouteAuth; healthAuthorization: string } {
+  const existing = compiledServiceRoutes(original)?.auth;
+  const auth = existing ?? { port: 47187, user: "levik-service", password: randomBytes(24).toString("hex") };
+  const config = structuredClone(bound);
+  const account = { user: auth.user, pass: auth.password };
+  const inbounds = config.inbounds as Array<Record<string, unknown>>;
+  const health = inbounds.find((inbound) => inbound.tag === TUNNEL_HEALTH_TAG);
+  if (!health) throw new Error("Настройка локальной проверки VPN отсутствует");
+  health.settings = { ...(health.settings as Record<string, unknown>), accounts: [account] };
+  if (!existing) {
+    inbounds.push({
+      tag: "levik-service-api-in", protocol: "http", listen: "127.0.0.1", port: auth.port,
+      settings: { accounts: [account], allowTransparent: false },
+    });
+    const routing = config.routing as { rules: unknown[] };
+    routing.rules.unshift({ type: "field", inboundTag: ["levik-service-api-in"], outboundTag: "levik-api" });
+  }
+  const api = config.api as Record<string, unknown>;
+  delete api.listen;
+  return { config, auth, healthAuthorization: `Basic ${Buffer.from(`${auth.user}:${auth.password}`).toString("base64")}` };
+}

@@ -15,7 +15,7 @@
     "download:singbox": "node scripts/download-singbox.mjs",
     "download:trusttunnel": "node scripts/download-trusttunnel.mjs",
     "verify:xray": "node scripts/verify-xray.mjs",
-    "package:win": "npm run build && npm run build:win-helper && npm run verify:xray && electron-builder --win nsis --x64",
+    "package:win": "npm run build && npm run build:win-helper && npm run verify:xray && node scripts/package-nsis.mjs",
     "check": "npm run lint && npm run build && npm test"
   },
   "devDependencies": {
@@ -63,7 +63,8 @@
         "from": "vendor/kill-switch/windows-x64",
         "to": "kill-switch",
         "filter": [
-          "levik-kill-switch.exe"
+          "levik-kill-switch.exe",
+          "levik-vpn-service.exe"
         ]
       }
     ],
@@ -79,12 +80,13 @@
         "nsis"
       ],
       "icon": "build/icon.ico",
-      "requestedExecutionLevel": "requireAdministrator",
+      "requestedExecutionLevel": "asInvoker",
       "legalTrademarks": "Levik VPN"
     },
     "nsis": {
       "oneClick": false,
-      "allowToChangeInstallationDirectory": true,
+      "perMachine": true,
+      "allowToChangeInstallationDirectory": false,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
       "shortcutName": "Levik VPN",

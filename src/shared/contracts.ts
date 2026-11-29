@@ -1,3 +1,5 @@
+import { DESKTOP_IPC } from "../desktop-core/shared/ipc";
+import type { DailyTraffic } from "../desktop-core/shared/contracts";
 import type { ServiceRouteStatus } from "./serviceRoutes";
 import type { DropAnswer, DropControl, DropSnapshot } from "./drop";
 import type { RemoteCommand, RemoteSnapshot } from "./remote";
@@ -166,6 +168,7 @@ export interface AppSettings {
   autoReconnect: boolean;
   killSwitch: boolean;
   useDoh: boolean;
+  autoInstallUpdates?: boolean;
   dnsServer: string;
   theme: ThemeMode;
   launchAtLogin: boolean;
@@ -221,6 +224,7 @@ export interface AppSnapshot {
   sessionStartedAt: number | null;
   downloadBytes: number;
   uploadBytes: number;
+  trafficHistory?: readonly DailyTraffic[];
   logs: string[];
   busy: boolean;
   announcements: AppAnnouncement[];
@@ -238,13 +242,19 @@ export interface AppSnapshot {
   homeRoad: HomeRoadSnapshot | null;
   /** The app runs with administrator rights; null where it cannot be told. */
   elevated: boolean | null;
+  networkService?: "ready" | "unavailable";
   /** Other VPN clients and processes that keep the tunnel from starting. */
   conflicts: TunnelConflictsSnapshot;
+  pauseUntil?: number | null;
+  updateNews?: { version: string; title: string | null; notes: string | null };
   update: {
     status: UpdateStatus;
     version: string | null;
     progress: number | null;
     message: string | null;
+    required?: boolean;
+    releaseTitle?: string | null;
+    releaseNotes?: string | null;
   };
 }
 
@@ -382,57 +392,14 @@ export interface LevikDesktopApi {
 }
 
 export const IPC = {
+  ...DESKTOP_IPC,
   connectGuest: "levik:connect-guest",
   disconnectGuest: "levik:disconnect-guest",
   importGuestInvite: "levik:import-guest-invite",
   measureGameRoutes: "levik:measure-game-routes",
-  snapshot: "levik:snapshot",
-  login: "levik:login",
-  cancelLogin: "levik:cancel-login",
-  logout: "levik:logout",
-  refreshAccount: "levik:refresh-account",
-  selectSubscription: "levik:select-subscription",
-  selectServer: "levik:select-server",
-  selectCountry: "levik:select-country",
-  selectAutomatic: "levik:select-automatic",
-  connect: "levik:connect",
-  disconnect: "levik:disconnect",
-  updateSettings: "levik:update-settings",
-  openExternal: "levik:open-external",
-  listProcesses: "levik:list-processes",
-  selectExecutable: "levik:select-executable",
-  pingServers: "levik:ping-servers",
-  revokeDevice: "levik:revoke-device",
-  setSubscriptionShield: "levik:set-subscription-shield",
-  authorizeActivation: "levik:authorize-activation",
-  signInWithPairingCode: "levik:sign-in-with-pairing-code",
-  createDevicePairing: "levik:create-device-pairing",
-  devicePairingStatus: "levik:device-pairing-status",
-  cancelDevicePairing: "levik:cancel-device-pairing",
-  checkForUpdates: "levik:check-for-updates",
-  downloadUpdate: "levik:download-update",
-  installUpdate: "levik:install-update",
-  createSupportReport: "levik:create-support-report",
-  diagnose: "levik:diagnose",
-  applyDiagnosisAction: "levik:apply-diagnosis-action",
-  dismissAnnouncement: "levik:dismiss-announcement",
-  openCabinet: "levik:open-cabinet",
-  setHomeRoad: "levik:set-home-road",
-  refreshDrop: "levik:refresh-drop",
-  sendDropFiles: "levik:send-drop-files",
-  answerDrop: "levik:answer-drop",
-  controlDrop: "levik:control-drop",
-  chooseDropFolder: "levik:choose-drop-folder",
-  showDropFiles: "levik:show-drop-files",
-  answerApproval: "levik:answer-approval",
-  refreshRemote: "levik:refresh-remote",
-  sendRemoteCommand: "levik:send-remote-command",
-  openRemoteNote: "levik:open-remote-note",
   relaunchAsAdmin: "levik:relaunch-as-admin",
   checkConflicts: "levik:check-conflicts",
   closeConflicts: "levik:close-conflicts",
-  snapshotChanged: "levik:snapshot-changed",
-  navigate: "levik:navigate",
 } as const;
 
 export interface GameRouteQuality {

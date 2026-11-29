@@ -1,10 +1,11 @@
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
+import { XRAY_BUILD_MARKER } from "./build-xray.mjs";
 
 // Every installer, and so every OTA update, must carry the Xray core built by
 // build-xray.mjs: without the process-name patch, split tunneling and Game
 // refuse to connect ("требуется обновлённое VPN-ядро").
-export const XRAY_BUILD_MARKER = "levik-process-v1";
+export { XRAY_BUILD_MARKER };
 
 export async function verifyPatchedXray(directory = "vendor/xray/windows-x64") {
   const [binary, version, source] = await Promise.all([

@@ -1,3 +1,6 @@
+import { networkServiceConfig, networkServicePath, runNetworkService, usesNetworkService } from "../windows/networkService";
+import { queryServiceRouteStats } from "./serviceRouteTransport";
+import type { ServiceRouteAuth } from "./serviceRoutes";
 import { ServiceRouteSession } from "./serviceRouteSession";
 import type { ServiceRouteStatus } from "./serviceRoutes";
 import { app } from "electron";
@@ -47,6 +50,10 @@ export class XrayManager extends EventEmitter<XrayEvents> {
   private multipath: GameDataPlane | null = null;
   private gameUdpFallback = false;
   private routing: Record<string, unknown> | null = null;
+  private networkAuth: ServiceRouteAuth | undefined;
+  private healthAuth: string | undefined;
+
+  get healthAuthorization(): string | undefined { return this.healthAuth; }
   private selectedGameUdpRoute: number | null = null;
   private gameUdpReady = false;
   /** The selected VPN outbound: carries the game when no game node answers. */
@@ -132,7 +139,7 @@ export class XrayManager extends EventEmitter<XrayEvents> {
     } catch {
       // ReloadRules is not transactional on this core. Never leave a partially
       // rebuilt policy running after API failure; existing WFP protection stays.
-      if (this.process === child) { this.stopping.add(child); await stopChild(child); if (this.process === child) this.process = null; }
+      if (this.process === child) { this.stopping.add(child); await this.stopCore(child); if (this.process === child) this.process = null; }
       throw new Error("Не удалось обновить игровые правила; переподключите VPN");
     }
   }
@@ -223,7 +230,11 @@ export class XrayManager extends EventEmitter<XrayEvents> {
     }
     this.tunnelTag = ordinaryTunnelTag(launchConfig);
     const loopback = Object.entries(networkInterfaces()).find(([, addresses]) => addresses?.some((address) => address.address === "127.0.0.1"))?.[0];
-    const configInput = Buffer.from(JSON.stringify(bindXrayOutboundInterface(launchConfig, interfaceName, outbound.ipv6, loopback)), "utf8");
+    const bound = bindXrayOutboundInterface(launchConfig, interfaceName, outbound.ipv6, loopback);
+    const service = usesNetworkService() ? networkServiceConfig(config, bound) : null;
+    this.networkAuth = service?.auth;
+    this.healthAuth = service?.healthAuthorization;
+    const configInput = Buffer.from(JSON.stringify(service?.config ?? bound), "utf8");
     this.emit("log", `Xray: outbound interface [${interfaceName}] (TCP/UDP, direct, IPv6 ${outbound.ipv6 ? "on" : "off"})`);
     try {
       await this.validate(configInput);
@@ -240,8 +251,9 @@ export class XrayManager extends EventEmitter<XrayEvents> {
           if (!shouldContinue()) throw error;
         }
       }
-      this.routing = typeof launchConfig.routing === "object" && launchConfig.routing !== null
-        ? structuredClone(launchConfig.routing) as Record<string, unknown> : null;
+      const runtimeRouting = (service?.config ?? launchConfig).routing;
+      this.routing = typeof runtimeRouting === "object" && runtimeRouting !== null
+        ? structuredClone(runtimeRouting) as Record<string, unknown> : null;
       try { await this.serviceRoutes.start(config); }
       catch (error) { await this.stop(); throw error; }
       this.startStatsPolling();
@@ -255,7 +267,9 @@ export class XrayManager extends EventEmitter<XrayEvents> {
 
   /** One core process, resolved once Xray reports every inbound, the TUN included, started. */
   private async launch(configInput: Buffer): Promise<void> {
-    const child = spawn(this.executablePath(), xrayConfigArguments(false), {
+    const usesService = usesNetworkService();
+    const child = spawn(usesService ? networkServicePath() : this.executablePath(),
+      usesService ? ["core"] : xrayConfigArguments(false), {
       windowsHide: true,
       stdio: ["pipe", "pipe", "pipe"],
       env: { ...process.env, XRAY_LOCATION_ASSET: this.assetDirectory() },
@@ -282,7 +296,7 @@ export class XrayManager extends EventEmitter<XrayEvents> {
     } catch (error) {
       if (this.process === child) {
         this.stopping.add(child);
-        await stopChild(child);
+        await this.stopCore(child);
         if (this.process === child) this.process = null;
       }
       throw error;
@@ -291,6 +305,8 @@ export class XrayManager extends EventEmitter<XrayEvents> {
 
   async stop(): Promise<void> {
     this.serviceRoutes.stop();
+    this.networkAuth = undefined;
+    this.healthAuth = undefined;
     this.routing = null; this.selectedGameUdpRoute = null; this.gameUdpReady = false;
     this.gameUdpFallback = false; this.gameViaTunnel = false; this.tunnelTag = null;
     const multipath = this.multipath; this.multipath = null;
@@ -299,12 +315,20 @@ export class XrayManager extends EventEmitter<XrayEvents> {
     const child = this.process;
     if (child) {
       this.stopping.add(child);
-      await stopChild(child);
+      await this.stopCore(child);
       if (this.process === child) this.process = null;
     }
     await this.tuic.stop();
     await this.trustTunnel.stop();
     await this.gameTuic.stop();
+  }
+
+  private async stopCore(child: ChildProcess): Promise<void> {
+    if (usesNetworkService()) {
+      const status = await runNetworkService("core-stop");
+      if (status.exitCode !== 0) throw new Error(status.errorText || "Служба VPN не подтвердила остановку туннеля");
+    }
+    await stopChild(child);
   }
 
   tuicExecutablePath(): string {
@@ -328,9 +352,10 @@ export class XrayManager extends EventEmitter<XrayEvents> {
     if (index !== null) this.multipath?.setPrimaryRoute(index);
   }
 
-  private routingEndpoint(): string { return this.serviceRoutes.authentication ? "levik-service-api:80" : XRAY_STATS_ENDPOINT; }
+  private routingEndpoint(): string { return this.apiAuth() ? "levik-service-api:80" : XRAY_STATS_ENDPOINT; }
+  private apiAuth(): ServiceRouteAuth | undefined { return this.serviceRoutes.authentication ?? this.networkAuth; }
   private apiEnvironment(): NodeJS.ProcessEnv | undefined {
-    const auth = this.serviceRoutes.authentication;
+    const auth = this.apiAuth();
     if (!auth) return undefined;
     const proxy = `http://${auth.user}:${auth.password}@127.0.0.1:${auth.port}`;
     return { ...process.env, HTTPS_PROXY: proxy, HTTP_PROXY: proxy, https_proxy: proxy, http_proxy: proxy, NO_PROXY: "", no_proxy: "" };
@@ -344,6 +369,10 @@ export class XrayManager extends EventEmitter<XrayEvents> {
         if (this.serviceRoutes.active) await this.serviceRoutes.queryStats();
         const healthy = this.serviceRoutes.active || await this.serviceRoutes.probeCurrent();
         return this.process === child && healthy;
+      }
+      if (this.networkAuth) {
+        await queryServiceRouteStats(this.networkAuth);
+        return this.process === child;
       }
       await execFileAsync(this.executablePath(), [
         "api", "statsquery", `--server=${XRAY_STATS_ENDPOINT}`, "-pattern", "inbound>>>levik-tun-in>>>",
@@ -424,6 +453,11 @@ export class XrayManager extends EventEmitter<XrayEvents> {
     try {
       if (this.serviceRoutes.authentication) {
         const stats = await this.serviceRoutes.queryStats();
+        if (this.process === child) this.emit("stats", stats.downlink, stats.uplink);
+        return;
+      }
+      if (this.networkAuth) {
+        const stats = await queryServiceRouteStats(this.networkAuth);
         if (this.process === child) this.emit("stats", stats.downlink, stats.uplink);
         return;
       }

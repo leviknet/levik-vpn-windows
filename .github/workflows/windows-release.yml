@@ -85,6 +85,12 @@ jobs:
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
 
+      - name: Verify upgrade from the published Windows installer
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: ./scripts/check-installer-upgrade.ps1 -Candidate "release/LevikVPN-Windows-$env:VERSION-x64.exe"
+
       - name: Prepare release files
         shell: pwsh
         env:

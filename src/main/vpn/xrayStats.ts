@@ -1,4 +1,4 @@
-export const XRAY_STATS_ENDPOINT = "127.0.0.1:47185";
+export { XRAY_STATS_ENDPOINT } from "../../desktop-core/main/vpn/xrayStatsEndpoint";
 
 export function parseXrayStats(raw: string): { uplink: number; downlink: number } {
   const value = JSON.parse(raw) as unknown;

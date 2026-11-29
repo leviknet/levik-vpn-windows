@@ -1,0 +1,70 @@
+--- a/app/router/router.go
++++ b/app/router/router.go
+@@ -4,0 +5 @@
++	"os"
+@@ -112,0 +114,6 @@
++	if config == nil {
++		return errors.New("missing routing config")
++	}
++	if os.Getenv("LEVIK_PRIVILEGED_SERVICE") == "1" && config.Type != "xray.app.router.Config" {
++		return errors.New("unsupported privileged routing config")
++	}
+@@ -125,0 +133,5 @@
++	if os.Getenv("LEVIK_PRIVILEGED_SERVICE") == "1" {
++		if err := r.validatePrivilegedReload(config, shouldAppend); err != nil {
++			return err
++		}
++	}
+@@ -196,0 +209,27 @@
++	return nil
++}
++
++// Restrict rule updates processed by the elevated Windows core.
++func (r *Router) validatePrivilegedReload(config *Config, shouldAppend bool) error {
++	if config == nil {
++		return errors.New("missing privileged routing config")
++	}
++	rules, balancers := len(config.Rule), len(config.BalancingRule)
++	if shouldAppend {
++		rules += len(r.rules)
++		balancers += len(r.balancers)
++	}
++	if rules > 1024 || balancers > 128 {
++		return errors.New("privileged routing config exceeds limits")
++	}
++	for _, rule := range config.Rule {
++		if rule == nil || rule.Webhook != nil || len(rule.Attributes) != 0 {
++			return errors.New("unsupported privileged routing rule")
++		}
++	}
++	for _, balancer := range config.BalancingRule {
++		if balancer == nil || balancer.StrategySettings != nil ||
++			(balancer.Strategy != "" && balancer.Strategy != "random") {
++			return errors.New("unsupported privileged balancer")
++		}
++	}
+--- /dev/null
++++ b/app/router/router_service_levik_test.go
+@@ -0,0 +1,22 @@
++package router
++
++import "testing"
++
++func TestLevikPrivilegedRoutingValidation(t *testing.T) {
++	r := new(Router)
++	if err := r.validatePrivilegedReload(&Config{
++		Rule: []*RoutingRule{{RuleTag: "game-multipath"}},
++		BalancingRule: []*BalancingRule{{Strategy: "random"}},
++	}, false); err != nil {
++		t.Fatal(err)
++	}
++	for _, config := range []*Config{
++		{Rule: []*RoutingRule{{Webhook: &WebhookConfig{}}}},
++		{Rule: []*RoutingRule{{Attributes: map[string]string{"invalid": "invalid"}}}},
++		{Rule: make([]*RoutingRule, 1025)},
++	} {
++		if r.validatePrivilegedReload(config, false) == nil {
++			t.Fatal("accepted unsupported privileged route update")
++		}
++	}
++}

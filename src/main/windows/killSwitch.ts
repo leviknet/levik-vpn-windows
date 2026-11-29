@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import { TUNNEL_GATEWAY_V4 } from "../vpn/xrayConfig";
 import { windowsHelperPath } from "./helperPath";
+import { runNetworkService, usesNetworkService } from "./networkService";
 
 interface HelperResult {
   exitCode: number;
@@ -47,7 +48,17 @@ export class WindowsKillSwitch {
     this.platform = options.platform ?? process.platform;
     this.appExecutablePath = options.appExecutablePath ?? process.execPath;
     this.helperExecutablePath = options.helperExecutablePath ?? windowsHelperPath();
-    this.run = options.run ?? ((arguments_) => runHelper(this.helperExecutablePath, arguments_));
+    this.run = options.run ?? ((arguments_) => {
+      if (usesNetworkService()) {
+        switch (arguments_[0]) {
+          case "enable": return runNetworkService("guard-enable");
+          case "status": return runNetworkService("guard-status");
+          case "allow-tunnel": return runNetworkService("guard-allow-tunnel");
+          case "disable": return runNetworkService("guard-disable");
+        }
+      }
+      return runHelper(this.helperExecutablePath, arguments_);
+    });
     this.tuicExecutablePath = options.tuicExecutablePath;
     this.trustTunnelExecutablePath = options.trustTunnelExecutablePath;
   }
@@ -115,7 +126,10 @@ export class WindowsKillSwitch {
   async disable(): Promise<void> {
     return this.serialize(async () => {
       if (this.platform !== "win32") return;
-      await this.execute("disable");
+      const result = await this.run(["disable"]);
+      if (!(usesNetworkService() && !this.active && result.exitCode === 1062)) {
+        this.assertSuccessful(result, "disable");
+      }
       this.active = false;
     });
   }

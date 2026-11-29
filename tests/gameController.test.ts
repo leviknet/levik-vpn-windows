@@ -173,6 +173,7 @@ describe("Game controller", () => {
     const app = new AppController();
     const state = Reflect.get(app, "state") as AppSnapshot;
     state.settings = { ...state.settings, gameEnabled: false };
+    state.selectedSubscriptionId = "one";
     Reflect.set(app, "profile", { subscriptionId: "one", gameOnly: true, servers: [server("a")], game: { enabled: true, servers: [server("a")] } });
     const start = vi.fn();
     Reflect.set(app, "xray", { isRunning: () => false, start });

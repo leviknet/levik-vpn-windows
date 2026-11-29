@@ -17,6 +17,11 @@ interface DnsPolicyAccess {
   write(value: RegistryValue): Promise<void>;
 }
 
+interface DnsPolicyService {
+  enable(): Promise<void>;
+  disable(): Promise<void>;
+}
+
 export class DnsLeakProtection {
   private previousValue: RegistryValue | null = null;
   private enabled = false;
@@ -26,11 +31,17 @@ export class DnsLeakProtection {
     private readonly store: Pick<SecureStore, "get" | "put" | "remove">,
     private readonly platform: NodeJS.Platform = process.platform,
     private readonly registry: DnsPolicyAccess = { read: readPolicy, write: writePolicy },
+    private readonly service?: DnsPolicyService,
   ) {}
 
   enable(): Promise<void> {
     return this.serialize(async () => {
       if (this.platform !== "win32" || this.enabled) return;
+      if (this.service) {
+        await this.service.enable();
+        this.enabled = true;
+        return;
+      }
       // Persist before changing Windows, including a crash during the write.
       this.previousValue ??= await this.loadBackup() ?? await this.registry.read();
       await this.store.put(BACKUP_KEY, Buffer.from(JSON.stringify(this.previousValue)));
@@ -42,6 +53,12 @@ export class DnsLeakProtection {
   disable(): Promise<void> {
     return this.serialize(async () => {
       if (this.platform !== "win32") return;
+      if (this.service) {
+        if (!this.enabled) return;
+        await this.service.disable();
+        this.enabled = false;
+        return;
+      }
       const previous = this.previousValue ?? await this.loadBackup();
       if (!previous) return;
       const current = await this.registry.read();

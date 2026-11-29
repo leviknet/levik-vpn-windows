@@ -1,3 +1,4 @@
+import { BUILTIN_XHTTP_MUX_HOST, withXhttpMux } from "../../desktop-core/main/vpn/xhttpMux";
 import { EXTERNAL_AUTO_ID } from "../../shared/externalPool";
 import { withServiceRoutes } from "./serviceRoutes";
 import type { AppSettings, TunnelServer } from "../../shared/contracts";
@@ -38,12 +39,24 @@ const BLOCKED_DOMAINS = [
   "domain:zona.media", "domain:theins.ru", "domain:novayagazeta.eu", "domain:holod.media",
   "domain:vpngenerator.org", "domain:ntc.party",
 ];
+// Public resolvers that authenticate their DoH service by hostname.
+const DOH_HOSTS: Readonly<Record<string, string>> = {
+  "8.8.8.8": "dns.google", "8.8.4.4": "dns.google",
+  "9.9.9.9": "dns.quad9.net", "149.112.112.112": "dns.quad9.net",
+  "94.140.14.14": "dns.adguard-dns.com", "94.140.15.15": "dns.adguard-dns.com",
+  "94.140.14.140": "unfiltered.adguard-dns.com", "94.140.14.141": "unfiltered.adguard-dns.com",
+  "94.140.14.15": "family.adguard-dns.com", "94.140.15.16": "family.adguard-dns.com",
+};
+
 export function buildXrayConfig(
   profile: PreparedTunnelProfile,
   server: TunnelServer,
   settings: AppSettings,
   gameProbePassword?: string,
+  russianCidrs: readonly string[] = RUSSIAN_IPS,
+  xhttpMuxHosts: readonly string[] = [],
 ): Record<string, unknown> {
+  const muxHosts = new Set([BUILTIN_XHTTP_MUX_HOST, ...xhttpMuxHosts]);
   if (server.id === EXTERNAL_AUTO_ID) throw new Error("Сначала проверьте безлимитные серверы");
   profile = { ...profile, servers: profile.servers.filter((item) => item.id !== EXTERNAL_AUTO_ID) };
   const games = settings.gameEnabled && profile.game?.enabled ? profile.game.servers : [];
@@ -53,7 +66,7 @@ export function buildXrayConfig(
   const antiDpiOutbound = sidecar ? server.outbound : withAntiDpi(server, settings);
   const selectedOutbound = sidecar
     ? tuicLocalOutbound(server.tag)
-    : withBootstrapResolution(withAlternateXhttpMux(antiDpiOutbound));
+    : withBootstrapResolution(withXhttpMux(antiDpiOutbound, muxHosts));
   const bootstrapDomains = unique([server, ...games].flatMap((item) => endpointDomains(item.outbound.settings)));
   const directDomains = [...profile.directDomains];
   const proxyDomains = [...profile.proxyDomains];
@@ -109,7 +122,7 @@ export function buildXrayConfig(
       ...(directDomains.length ? [{ type: "field", domain: unique(directDomains), outboundTag: "direct" }] : []),
       ...(settings.routingMode === "bypassRu" ? [
         { type: "field", domain: RUSSIAN_GEOSITES, outboundTag: "direct" },
-        { type: "field", ip: RUSSIAN_IPS, outboundTag: "direct" },
+        { type: "field", ip: russianCidrs, outboundTag: "direct" },
       ] : []),
     ];
   }
@@ -117,6 +130,11 @@ export function buildXrayConfig(
     rules.push({ type: "field", network: "tcp,udp", outboundTag: "direct" });
   }
 
+  const dohHost = settings.useDoh ? DOH_HOSTS[settings.dnsServer] : undefined;
+  const dnsServers = settings.useDoh
+    ? [`https://${dohHost ?? settings.dnsServer}/dns-query`]
+    : [settings.dnsServer];
+  if (settings.useDoh && settings.dnsServer === "1.1.1.1") dnsServers.push("https://1.0.0.1/dns-query");
   return withServiceRoutes({
     // Temporary bypass diagnostics: Xray emits ruleTag hits (including tcp:/udp:)
     // at info level. Keep ordinary connections at the existing warning level.
@@ -124,6 +142,7 @@ export function buildXrayConfig(
     api: { tag: "levik-api", listen: XRAY_STATS_ENDPOINT, services: ["StatsService", ...(gaming ? ["RoutingService"] : [])] },
     dns: {
       tag: "levik-dns",
+      ...(dohHost ? { hosts: { [dohHost]: settings.dnsServer } } : {}),
       servers: [
         // Resolving the VPN endpoint through that same VPN creates a cycle.
         // Only endpoint names use physical-interface HTTPS bootstrap DNS.
@@ -131,9 +150,7 @@ export function buildXrayConfig(
           address: `https+local://${ip}/dns-query`, domains: bootstrapDomains,
           skipFallback: true,
         })) : [],
-        ...settings.useDoh
-          ? ["https://1.1.1.1/dns-query", "https://8.8.8.8/dns-query"]
-          : [settings.dnsServer],
+        ...dnsServers,
       ],
       disableFallbackIfMatch: true,
       queryStrategy: "UseIP",
@@ -154,7 +171,7 @@ export function buildXrayConfig(
     outbounds: [
       selectedOutbound,
       ...gaming ? games.map((game, index) => game.tuic ? tuicLocalOutbound(gameTag(index))
-        : ({ ...withBootstrapResolution(withAlternateXhttpMux(game.outbound)), tag: gameTag(index) })) : [],
+        : ({ ...withBootstrapResolution(withXhttpMux(game.outbound, muxHosts)), tag: gameTag(index) })) : [],
       ...(gaming ? [{ tag: GAME_BLOCK, protocol: "blackhole", settings: {} }] : []),
       ...(gaming ? [{ ...tuicLocalOutbound(GAME_MULTIPATH), mux: { enabled: false, xudpConcurrency: -1 } }] : []),
       // The pinned core answers non-address queries immediately with NODATA.
@@ -184,7 +201,7 @@ export function buildXrayConfig(
   }, { policy: profile.serviceRoutes, selected: server, servers: profile.servers,
     automaticServer: settings.automaticServer,
     ...(settings.splitTunnelMode === "only" ? { onlyProcesses: processes, insertionIndex: includedAppRule ? rules.indexOf(includedAppRule) : rules.length } : {}), directTag: "direct",
-    prepareOutbound: (candidate) => withBootstrapResolution(withAlternateXhttpMux(withAntiDpi(candidate, settings))), gameOnly: profile.gameOnly });
+    prepareOutbound: (candidate) => withBootstrapResolution(withXhttpMux(withAntiDpi(candidate, settings), muxHosts)), gameOnly: profile.gameOnly });
 }
 
 /** Where game UDP goes when Game falls back: the path of the tunnel health probe — the
@@ -253,22 +270,6 @@ function withBootstrapResolution(outbound: Record<string, unknown>): Record<stri
   const strategy = typeof sockopt.domainStrategy === "string" && sockopt.domainStrategy !== "AsIs"
     ? sockopt.domainStrategy : "UseIPv4v6";
   return { ...outbound, streamSettings: { ...stream, sockopt: { ...sockopt, domainStrategy: strategy } } };
-}
-
-function withAlternateXhttpMux(outbound: Record<string, unknown>): Record<string, unknown> {
-  if ("mux" in outbound || outbound.protocol !== "vless") return outbound;
-  const stream = outbound.streamSettings;
-  if (!isRecord(stream) || typeof stream.network !== "string") return outbound;
-  if (!["xhttp", "splithttp"].includes(stream.network.toLowerCase())) return outbound;
-  const settings = outbound.settings;
-  if (!isRecord(settings) || !Array.isArray(settings.vnext) || settings.vnext.length === 0) return outbound;
-  if (!settings.vnext.every((server: unknown) => isRecord(server)
-    && typeof server.address === "string"
-    && server.address.toLowerCase() === "leva.levikfartik.ru")) return outbound;
-
-  // This edge requires the patched server's Mux keepalive for idle XHTTP downlinks.
-  // Explicit profile settings take precedence; other hosts keep their own behavior.
-  return { ...outbound, mux: { enabled: true, concurrency: 1 } };
 }
 
 function withAntiDpi(server: TunnelServer, settings: AppSettings): Record<string, unknown> {
