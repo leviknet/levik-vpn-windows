@@ -30,7 +30,7 @@ import {
   parseRemoteDevices,
   sealForReply,
 } from "../src/main/platform/remoteCommands";
-import { remoteStatusText } from "../src/shared/remote";
+import { REMOTE_COMMAND_LABELS, REMOTE_COMMANDS, remoteCommandLabel, remoteIdleHint, remoteStatusText } from "../src/shared/remote";
 
 const ID = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const NOTE = "https://note.leviknet.org/abcDEF123#key_-9";
@@ -82,6 +82,30 @@ describe("remote command parsing", () => {
       .toContain("когда откроет Levik VPN");
     expect(remoteStatusText({ id: ID(1), deviceId: "phone", command: "check_update", state: "done", detail: "available:2.8.0" }, phone))
       .toContain("2.8.0");
+  });
+});
+
+describe("remote labels and status locale", () => {
+  const phone = { deviceId: "phone", name: "Pixel", platform: "android" as const, appVersion: null, current: false, remote: true, online: false, vpnConnected: false, country: null };
+
+  it("keeps legacy Russian labels and preserves unknown command strings", () => {
+    for (const command of REMOTE_COMMANDS) {
+      expect(remoteCommandLabel(command)).toBe(REMOTE_COMMAND_LABELS[command]);
+    }
+    expect(remoteCommandLabel("auto_server", "en")).toBe("Auto-select server");
+    expect(remoteCommandLabel("future-command", "en")).toBe("future-command");
+    expect(remoteCommandLabel("__proto__")).toBe("__proto__");
+  });
+
+  it("localizes idle and issued status messages without changing remote details", () => {
+    expect(remoteIdleHint(phone, "en")).toBe("The phone receives commands while its VPN is on or Levik VPN is open.");
+    expect(remoteIdleHint({ ...phone, platform: "windows" }, "en")).toBe("The computer receives commands while Levik VPN is running.");
+    expect(remoteStatusText({ id: ID(1), deviceId: "phone", command: "connect", state: "pending", detail: null }, phone, "en"))
+      .toBe("Sent. The phone will receive the command when Levik VPN is opened.");
+    expect(remoteStatusText({ id: ID(2), deviceId: "phone", command: "check_update", state: "done", detail: "available:2.8.35-rc.1" }, phone, "en"))
+      .toBe("Version 2.8.35-rc.1 is available. The app will offer the update.");
+    expect(remoteStatusText({ id: ID(3), deviceId: "phone", command: "connect", state: "failed", detail: "future-error" }, undefined, "en"))
+      .toBe("The device could not run the command.");
   });
 });
 

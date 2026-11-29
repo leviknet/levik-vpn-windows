@@ -1,3 +1,4 @@
+import { resolveDesktopLocale } from "../desktop-core/shared/locale";
 import { NETWORK_SERVICE_UNAVAILABLE, runNetworkService, updateWindowsDnsPolicy, usesNetworkService } from "./windows/networkService";
 import { ServiceRouteState } from "./vpn/serviceRouteState";
 import { validateServiceRouteConfig } from "./vpn/serviceRouteTransport";
@@ -572,6 +573,7 @@ export class AppController extends EventEmitter<AppControllerEvents> {
       secrets: this.secureStore,
       statePath: join(app.getPath("userData"), "levikdrop", "state.json"),
       platform: "windows",
+      locale: resolveDesktopLocale(app.getPreferredSystemLanguages?.() ?? []),
       defaultFolder: app.getPath("downloads"),
       markDownloaded,
       errorCode: (error) => error instanceof MobileApiError ? error.code ?? (error.status ? `http_${error.status}` : null) : null,

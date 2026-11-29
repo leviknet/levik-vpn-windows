@@ -30,4 +30,11 @@ describe("server switch choices", () => {
     expect(serverSwitchLabel(uncertain, "a")).toBe("HotSwitch");
     expect(countrySwitchLabel(uncertain, ["a"])).toBe("HotSwitch");
   });
+
+  it("keeps the reconnect warning on the same choices in English", () => {
+    expect(serverSwitchLabel(connected, "b", "en")).toBe("HotSwitch");
+    expect(serverSwitchLabel(connected, "tuic", "en")).toBe("requires reconnecting");
+    expect(serverSwitchLabel(connected, "a", "en")).toBeNull();
+    expect(countrySwitchLabel(connected, ["b", "tuic"], "en")).toBe("may require reconnecting");
+  });
 });

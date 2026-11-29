@@ -1,5 +1,7 @@
 import { app, BrowserWindow, dialog, Menu, nativeImage, Notification, powerMonitor, Tray } from "electron";
 import { join } from "node:path";
+import { DESKTOP_LOCALE_ARGUMENT, resolveDesktopLocale, type DesktopLocale } from "../desktop-core/shared/locale";
+import { nativeMessages } from "../desktop-core/shared/nativeLocale";
 import type { AppSnapshot, AppTab, ConnectionStatus } from "../shared/contracts";
 import { AppController } from "./appController";
 import { DiskLog, redactLogLine } from "./diagnostics/diskLog";
@@ -15,6 +17,8 @@ let quitting = false;
 let lastTrayKey = "";
 let started = false;
 let relaunching = false;
+let desktopLocale: DesktopLocale = "ru";
+let nativeCopy = nativeMessages(desktopLocale);
 /** A levik:// link that arrived before the window was ready. */
 let pendingLink: AppTab | null = deepLinkFromArgv(process.argv);
 
@@ -28,12 +32,14 @@ app.on("second-instance", (_event, argv) => {
 });
 
 app.whenReady().then(async () => {
+  desktopLocale = resolveDesktopLocale(app.getPreferredSystemLanguages());
+  nativeCopy = nativeMessages(desktopLocale);
   app.setAppUserModelId("com.leviknet.vpn.windows");
   // Installed builds only: a development run would register electron.exe instead.
   if (app.isPackaged) app.setAsDefaultProtocolClient(DEEP_LINK_SCHEME);
   controller = new AppController();
   mainWindow = createWindow();
-  registerIpc(controller, mainWindow, { relaunchAsAdministrator });
+  registerIpc(controller, mainWindow, { relaunchAsAdministrator }, desktopLocale);
   createTray();
   controller.on("changed", updateTray);
   controller.on("updateInstalling", () => { quitting = true; });
@@ -61,7 +67,7 @@ app.whenReady().then(async () => {
   const log = new DiskLog(join(app.getPath("userData"), "logs"));
   log.write(`Запуск не удался: ${message}`);
   await log.flush();
-  dialog.showErrorBox("Levik VPN не удалось запустить", message);
+  dialog.showErrorBox(nativeCopy.dialog.startupError, message);
   app.quit();
 });
 
@@ -75,14 +81,14 @@ app.on("before-quit", (event) => {
     void controller.installUpdate().catch(() => {
       quitting = false;
       showWindow();
-      dialog.showErrorBox("Обновление не установлено", "Повторите установку на Главной или отключите обновления при выходе в настройках.");
+      dialog.showErrorBox(nativeCopy.dialog.updateFailed, nativeCopy.dialog.updateFailedHelp);
     });
     return;
   }
   void controller.shutdown().then(() => app.quit()).catch(() => {
     quitting = false;
     showWindow();
-    dialog.showErrorBox("Не удалось снять защиту сети", "Повторите отключение VPN перед выходом, чтобы не оставить сеть заблокированной.");
+    dialog.showErrorBox(nativeCopy.dialog.shutdownFailed, nativeCopy.dialog.shutdownFailedHelp);
   });
 });
 
@@ -99,6 +105,7 @@ function createWindow(): BrowserWindow {
     autoHideMenuBar: true,
     webPreferences: {
       preload: join(__dirname, "..", "preload.js"),
+      additionalArguments: [DESKTOP_LOCALE_ARGUMENT + desktopLocale],
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
@@ -127,13 +134,14 @@ function createTray(): void {
     return;
   }
   tray = new Tray(icon);
-  tray.setToolTip("Levik VPN — не подключено");
+  tray.setToolTip(`Levik VPN — ${nativeCopy.tray.status.disconnected}`);
   tray.on("click", () => toggleWindow());
   updateTray(controller?.snapshot());
 }
 
 function updateTray(snapshot?: AppSnapshot): void {
   if (!tray) return;
+  const copy = nativeCopy.tray;
   const status = snapshot?.status ?? "disconnected";
   const server = snapshot?.servers.find((item) => item.id === snapshot.selectedServerId);
   const favorites = new Set(snapshot?.settings.favoriteServerIds ?? []);
@@ -144,27 +152,27 @@ function updateTray(snapshot?: AppSnapshot): void {
   if (key === lastTrayKey) return;
   lastTrayKey = key;
   tray.setImage(trayIcon(status));
-  const statusText = trayStatus(status);
+  const statusText = copy.status[status];
   tray.setToolTip(`Levik VPN — ${statusText}${server ? ` · ${server.name}` : ""}`);
   const transitional = ["connecting", "reconnecting", "disconnecting"].includes(status);
   const actions: Electron.MenuItemConstructorOptions[] = [];
   if (available && snapshot) {
     if (snapshot.pauseUntil) {
-      const time = new Intl.DateTimeFormat("ru", { hour: "2-digit", minute: "2-digit" }).format(snapshot.pauseUntil);
-      actions.push({ label: `Пауза до ${time}`, enabled: false });
+      const time = new Intl.DateTimeFormat(desktopLocale, { hour: "2-digit", minute: "2-digit" }).format(snapshot.pauseUntil);
+      actions.push({ label: copy.pausedUntil(time), enabled: false });
     } else if (status === "connected") {
       actions.push({
-        label: "Пауза VPN",
+        label: copy.pause,
         submenu: ([15, 60] as const).map((minutes) => ({
-          label: minutes === 15 ? "На 15 минут" : "На 1 час",
+          label: minutes === 15 ? copy.pause15 : copy.pause60,
           click: () => runTrayAction(() => controller?.pauseVpn(minutes)),
         })),
       });
     }
-    const labels = new Intl.DisplayNames(["ru"], { type: "region" });
+    const labels = new Intl.DisplayNames([desktopLocale], { type: "region" });
     if (countries.length) {
       actions.push({
-        label: "Избранные страны",
+        label: copy.favorites,
         enabled: !transitional,
         submenu: countries.map((country) => ({
           label: labels.of(country) ?? country,
@@ -172,28 +180,26 @@ function updateTray(snapshot?: AppSnapshot): void {
         })),
       });
     }
-    const modes = [
-      ["global", "Весь трафик"], ["bypassRu", "Сайты вне России"], ["blockedOnly", "Выбранные сайты"],
-    ] as const;
+    const modes = ["global", "bypassRu", "blockedOnly"] as const;
     actions.push({
-      label: "Режим VPN",
+      label: copy.mode,
       enabled: !transitional,
-      submenu: modes.map(([routingMode, label]) => ({
-        label, type: "radio", checked: snapshot.settings.routingMode === routingMode,
+      submenu: modes.map((routingMode) => ({
+        label: copy.routing[routingMode], type: "radio", checked: snapshot.settings.routingMode === routingMode,
         click: () => runTrayAction(() => controller?.updateSettings({ routingMode })),
       })),
     });
   }
   tray.setContextMenu(Menu.buildFromTemplate([
-    { label: mainWindow?.isVisible() ? "Скрыть Levik VPN" : "Открыть Levik VPN", click: () => toggleWindow() },
+    { label: mainWindow?.isVisible() ? copy.hide : copy.show, click: () => toggleWindow() },
     { type: "separator" },
-    { label: "Подключить", enabled: !transitional && status !== "connected", click: () => runTrayAction(() => controller?.connect()) },
-    { label: "Отключить", enabled: ["connecting", "connected", "reconnecting", "error"].includes(status), click: () => runTrayAction(() => controller?.disconnect()) },
+    { label: copy.connect, enabled: !transitional && status !== "connected", click: () => runTrayAction(() => controller?.connect()) },
+    { label: copy.disconnect, enabled: ["connecting", "connected", "reconnecting", "error"].includes(status), click: () => runTrayAction(() => controller?.disconnect()) },
     { type: "separator" },
     ...actions,
-    { label: "Мои правила…", click: () => runTrayAction(() => (controller ? openCabinet(controller, "/dashboard/rules") : undefined)) },
+    { label: copy.rules, click: () => runTrayAction(() => (controller ? openCabinet(controller, "/dashboard/rules") : undefined)) },
     { type: "separator" },
-    { label: "Выход", click: requestQuit },
+    { label: copy.quit, click: requestQuit },
   ]));
 }
 
@@ -202,10 +208,6 @@ function trayIcon(status: ConnectionStatus): Electron.NativeImage {
   const statusIcon = nativeImage.createFromPath(join(__dirname, "..", "assets", `tray-${tone}.png`));
   if (!statusIcon.isEmpty()) return statusIcon.resize({ width: 16, height: 16 });
   return nativeImage.createFromPath(applicationIconPath()).resize({ width: 16, height: 16 });
-}
-
-function trayStatus(status: ConnectionStatus): string {
-  return ({ disconnected: "не подключено", connecting: "подключение", connected: "подключено", reconnecting: "восстановление", disconnecting: "отключение", error: "ошибка" })[status];
 }
 
 function applicationIconPath(): string {

@@ -1,4 +1,6 @@
 import { KeyboardNavigation, patchHtml, tabKeyShortcut } from "../desktop-core/renderer/accessibility";
+import { desktopMessages } from "../desktop-core/renderer/locale";
+import { desktopFeatureMessages } from "../desktop-core/renderer/featureLocale";
 import { TrafficRates, trafficStatsMarkup, updateTrafficChart, updateTrafficHistory } from "../desktop-core/renderer/traffic";
 import { EXTERNAL_AUTO_ID } from "../shared/externalPool";
 import type { AppSettings, AppSnapshot, AppTab, DiagnosisAction, DiagnosisSummary, TunnelServer, WindowsProcess, PendingApproval, GameExitComparison, GameSessionRecord } from "../shared/contracts";
@@ -8,7 +10,7 @@ import { shouldShowLogin } from "../shared/sessionState";
 import { mergeProcessList, normalizeProcessSelection, processStatusLabel, resolveProcessCompanions, sortProcessList } from "../shared/processes";
 import QRCode from "qrcode";
 import { GAMES, gameProcesses } from "../shared/games";
-import { isFinalState, REMOTE_COMMANDS, REMOTE_COMMAND_LABELS, remoteIdleHint, remoteStatusText } from "../shared/remote";
+import { isFinalState, REMOTE_COMMANDS, remoteCommandLabel, remoteIdleHint, remoteStatusText } from "../shared/remote";
 import type { IssuedCommand, RemoteCommand, RemoteDevice } from "../shared/remote";
 import { dropStatusText, formatDropBytes, isOpenDropState } from "../shared/drop";
 import type { DropControl, DropDevice, DropTransfer } from "../shared/drop";
@@ -16,8 +18,19 @@ import { dropAmountText, dropDeviceStatus, dropFilesText, dropPercent, mountDrop
 import { mountPairingUi } from "./pairingUi";
 import { countrySwitchLabel, serverSwitchLabel } from "./serverSwitchUi";
 import { renderGuestScreen } from "./guest";
+import { windowsMessages } from "./windowsLocale";
+import { gameMessages, localizeGameRuntimeText } from "./gameLocale";
 
 const SUPPORT_CHAT_URL = "https://t.me/leviksupportbot";
+const desktopLocale = window.levik.locale;
+const copy = desktopMessages(desktopLocale);
+const features = desktopFeatureMessages(desktopLocale);
+const windowsCopy = windowsMessages(desktopLocale);
+const gameCopy = gameMessages(desktopLocale);
+const gameNumberLocale = desktopLocale === "en" ? "en-US" : "ru-RU";
+const gameRuntimeText = (text: string): string => localizeGameRuntimeText(text, desktopLocale);
+const localTime = new Intl.DateTimeFormat(desktopLocale, { hour: "2-digit", minute: "2-digit" });
+document.documentElement.lang = desktopLocale;
 
 let state: AppSnapshot | null = null;
 let guestScreen = false;
@@ -76,6 +89,7 @@ const DROP_STALE_MS = 30_000;
 const root = requiredElement("app");
 const trafficRates = new TrafficRates();
 const dropUi = mountDropUi({
+  locale: desktopLocale,
   drop: () => (state && state.account && state.drop.available && !shouldShowLogin(state) ? state.drop : null),
   icon,
   busy: (id) => dropBusy.has(id),
@@ -85,7 +99,7 @@ const dropUi = mountDropUi({
   control: (id, action) => void dropAction(id, () => window.levik.controlDrop(id, action)),
   showFiles: (id) => void run(() => window.levik.showDropFiles(id)),
   toast: (message) => showToast(message),
-  fileManagerHint: "Перетащите файлы из Проводника",
+  fileManagerHint: features.drop.fileManagerHint,
 });
 const pairingUi = mountPairingUi({
   api: window.levik,
@@ -96,7 +110,7 @@ const pairingUi = mountPairingUi({
   toast: (message, tone) => showToast(message, tone),
   pairingVisible: () => Boolean(state && !shouldShowLogin(state) && !state.guest && !guestScreen && activeTab === "profile"),
   listen,
-});
+}, copy);
 
 const keyboard = new KeyboardNavigation(root, (modal) => {
   switch (modal.getAttribute("aria-labelledby")) {
@@ -126,8 +140,8 @@ function render(preserveScroll = true): void {
   try { renderContent(preserveScroll); }
   finally {
     keyboard.afterRender();
-    updateTrafficChart(root, trafficRates, formatBytes);
-    updateTrafficHistory(root, state?.trafficHistory ?? [], formatBytes);
+    updateTrafficChart(root, trafficRates, formatBytes, desktopLocale);
+    updateTrafficHistory(root, state?.trafficHistory ?? [], formatBytes, desktopLocale);
   }
 }
 
@@ -161,7 +175,7 @@ const sessionDurationTimer = setInterval(() => {
   if (document.hidden) return;
   if (state) {
     trafficRates.sample(state, performance.now());
-    updateTrafficChart(root, trafficRates, formatBytes);
+    updateTrafficChart(root, trafficRates, formatBytes, desktopLocale);
   }
   document.querySelectorAll<HTMLElement>("[data-session-duration]").forEach((element) => {
     element.textContent = formatDuration(sessionSeconds());
@@ -175,7 +189,7 @@ function renderContent(preserveScroll: boolean): void {
   const processScrollTop = preserveScroll ? document.querySelector<HTMLElement>(".process-list")?.scrollTop ?? 0 : 0;
   if (!state) {
     renderedSnapshotKey = null;
-    patchHtml(root, `<main class="login"><div class="spinner" aria-label="Загрузка"></div></main>`);
+    patchHtml(root, `<main class="login"><div class="spinner" aria-label="${copy.shell.loading}"></div></main>`);
     return;
   }
   document.documentElement.dataset.theme = state.settings.theme;
@@ -183,7 +197,7 @@ function renderContent(preserveScroll: boolean): void {
   renderedSnapshotKey = snapshotRenderKey(state);
   dropUi.update();
   if (state.guest || guestScreen) {
-    renderGuestScreen(root, state, run, () => { guestScreen = false; render(); });
+    renderGuestScreen(root, state, run, () => { guestScreen = false; render(); }, desktopLocale);
     return;
   }
   if (shouldShowLogin(state)) {
@@ -200,16 +214,16 @@ function renderContent(preserveScroll: boolean): void {
           <img class="brand-mark brand-mark-dark" src="../assets/logo-dark.png" alt="" width="42" height="42" />
           <div><div class="brand-name">Levik VPN</div><div class="brand-caption">Windows</div></div>
         </div>
-        <nav class="nav" aria-label="Основная навигация">
-          ${navButton("home", "Главная", "home")}
-          ${navButton("servers", "Серверы", "servers")}
+        <nav class="nav" aria-label="${copy.shell.navigation}">
+          ${navButton("home", copy.shell.home, "home")}
+          ${navButton("servers", copy.shell.servers, "servers")}
           ${state.game?.available ? navButton("game", "Game", "game") : ""}
-          ${navButton("stats", "Статистика", "stats")}
-          ${navButton("profile", "Профиль", "profile")}
+          ${navButton("stats", copy.shell.stats, "stats")}
+          ${navButton("profile", copy.shell.profile, "profile")}
         </nav>
         <div class="sidebar-status">
-          <div class="status-line"><span class="status-dot ${escapeHtml(state.status)}"></span><span>${state.game?.only && state.status === "connected" ? "Game включён" : statusTitle(state.status)}</span></div>
-          <div class="status-subtitle">${escapeHtml(state.hotSwitch?.phase === "uncertain" ? "Текущий маршрут не подтверждён" : state.statusDetail ?? (state.game?.only ? "Тариф Levik Game, без VPN" : "VPN готов к подключению"))}</div>
+          <div class="status-line"><span class="status-dot ${escapeHtml(state.status)}"></span><span>${state.game?.only && state.status === "connected" ? windowsCopy.gameConnected : statusTitle(state.status)}</span></div>
+          <div class="status-subtitle">${escapeHtml(state.hotSwitch?.phase === "uncertain" ? windowsCopy.routeIndeterminate : state.statusDetail ?? (state.game?.only ? windowsCopy.gamePlanWithoutVPN : copy.home.ready))}</div>
         </div>
       </aside>
       <main class="content"><div class="content-inner">${renderElevationNotice()}${activeTab === "home" ? renderUpdateNews() : ""}${renderUpdateNotice()}${renderConflicts()}${renderAnnouncements()}${renderTelemetryNotice()}${renderPage()}</div></main>
@@ -242,39 +256,41 @@ function renderContent(preserveScroll: boolean): void {
 
 /** «Показать QR-код»: a signed-in device scans it, or types the code under it. */
 function renderLoginQr(): string {
+  const login = copy.login;
   if (!(loginWaiting && loginMode === "qr")) {
-    return `<p class="login-qr-caption">Срок QR-кода истёк.</p>
-      <button class="button primary login-primary" id="qr-restart-button" ${state?.busy ? "disabled" : ""}>${icon("refresh")} Показать новый QR-код</button>`;
+    return `<p class="login-qr-caption">${login.expired}</p>
+      <button class="button primary login-primary" id="qr-restart-button" ${state?.busy ? "disabled" : ""}>${icon("refresh")} ${login.newQr}</button>`;
   }
-  return `<div class="login-qr" role="img" aria-label="QR-код для входа">${authorizationQrSvg ?? `<span class="spinner"></span>`}</div>
-    ${authorizationCode ? `<div class="login-code" aria-label="Код ${escapeAttribute(authorizationCode.split("").join(" "))}">${escapeHtml(authorizationCode)}</div>` : ""}
-    <p class="login-qr-caption">На устройстве, где вы уже вошли, откройте Levik VPN → «Подключить устройство» и отсканируйте этот QR-код. Без камеры выберите там «Ввести код» и введите код выше.</p>
+  return `<div class="login-qr" role="img" aria-label="${login.qrLabel}">${authorizationQrSvg ?? `<span class="spinner"></span>`}</div>
+    ${authorizationCode ? `<div class="login-code" aria-label="${login.codeLabel} ${escapeAttribute(authorizationCode.split("").join(" "))}">${escapeHtml(authorizationCode)}</div>` : ""}
+    <p class="login-qr-caption">${login.scanHint}</p>
     ${renderLoginMatch()}`;
 }
 
 function renderLogin(): void {
+  const login = copy.login;
   const qrActive = qrPanel !== null;
   patchHtml(root, `
     <main class="login">
       <section class="login-card card">
         <div class="login-shield">${icon("shield")}</div>
-        <h1>Добро пожаловать в Levik VPN</h1>
-        <p>Войдите в Levik Account, чтобы синхронизировать подписку и получить защищённый профиль для этого компьютера.</p>
+        <h1>${login.welcome}</h1>
+        <p>${login.intro}</p>
         ${qrActive ? `
-          <div class="pairing-switch login-switch" role="group" aria-label="Вход по QR-коду">
-            <button class="${qrPanel === "show" ? "active" : ""}" data-login-qr="show" aria-pressed="${qrPanel === "show"}">Показать QR-код</button>
-            <button class="${qrPanel === "enter" ? "active" : ""}" data-login-qr="enter" aria-pressed="${qrPanel === "enter"}">Ввести код</button>
+          <div class="pairing-switch login-switch" role="group" aria-label="${login.qrSignIn}">
+            <button class="${qrPanel === "show" ? "active" : ""}" data-login-qr="show" aria-pressed="${qrPanel === "show"}">${login.showQr}</button>
+            <button class="${qrPanel === "enter" ? "active" : ""}" data-login-qr="enter" aria-pressed="${qrPanel === "enter"}">${login.enterCode}</button>
           </div>
           ${qrPanel === "show" ? renderLoginQr() : pairingUi.renderCodeSignIn()}
-          <button class="button login-secondary" id="cancel-login-button">${icon("close")} Отмена</button>
+          <button class="button login-secondary" id="cancel-login-button">${icon("close")} ${login.cancel}</button>
         ` : `<button class="button primary login-primary" id="login-button" ${state?.busy || loginWaiting ? "disabled" : ""}>
-          ${state?.busy ? `<span class="spinner"></span>` : icon("login")} ${loginWaiting ? "Ожидание подтверждения…" : "Войти через Levik Account"}
+          ${state?.busy ? `<span class="spinner"></span>` : icon("login")} ${loginWaiting ? login.waiting : login.signIn}
         </button>
         ${loginWaiting ? renderLoginMatch() : ""}
-        ${loginWaiting && authorizationUri ? `<button class="button compact login-secondary" id="reopen-login-button">${icon("external")} ${approvalRequested ? "Подтвердить в браузере" : "Повторно открыть подтверждение"}</button>` : ""}
-        ${!loginWaiting ? `<button class="button login-secondary" id="qr-login-button">${icon("qr")} Вход по QR-коду</button>` : ""}`}
-        <button class="button login-secondary" id="guest-open">Получить интернет от телефона</button>
-        <div class="login-status">${escapeHtml(state?.statusDetail ?? (loginWaiting && !authorizationMatch ? "Завершите вход в открывшемся браузере" : ""))}</div>
+        ${loginWaiting && authorizationUri ? `<button class="button compact login-secondary" id="reopen-login-button">${icon("external")} ${approvalRequested ? login.confirmBrowser : login.reopenBrowser}</button>` : ""}
+        ${!loginWaiting ? `<button class="button login-secondary" id="qr-login-button">${icon("qr")} ${login.qrSignIn}</button>` : ""}`}
+        <button class="button login-secondary" id="guest-open">${login.guest}</button>
+        <div class="login-status">${escapeHtml(state?.statusDetail ?? (loginWaiting && !authorizationMatch ? login.browserHint : ""))}</div>
       </section>
     </main>`);
   listen(document.getElementById("telegram-login-button"), "click", () => {
@@ -323,26 +339,26 @@ function renderPage(): string {
 }
 
 function gameEgressExplanation(exit: GameExitComparison | undefined): string {
-  if (!exit) return "Нет данных об участке от выхода до игрового сервера.";
-  const scope = exit.confidence === "subnet" ? "Используется приближение по другому адресу в подсети сервера."
-    : exit.confidence === "operator" ? "Используется приближение по замерам сети оператора."
-      : exit.confidence === "region" ? "Используется приближение по доступным замерам региона." : "";
+  if (!exit) return gameCopy.egress.noData;
+  const scope = exit.confidence === "subnet" ? gameCopy.egress.subnet
+    : exit.confidence === "operator" ? gameCopy.egress.operator
+      : exit.confidence === "region" ? gameCopy.egress.region : "";
   switch (exit.egressStatus) {
-    case "legacy": return "B недоступен: реле старой версии не поддерживает этот замер.";
-    case "service-unavailable": return "B недоступен: служба измерений на узле недоступна.";
-    case "collecting": return "B: собираются измерения от выхода до игрового сервера.";
-    case "stale": return "B: предыдущий замер устарел; свежей оценки пока нет.";
-    case "unavailable": return "B: пригодного ответа для оценки участка до игры нет.";
+    case "legacy": return gameCopy.egress.legacy;
+    case "service-unavailable": return gameCopy.egress.serviceUnavailable;
+    case "collecting": return gameCopy.egress.collecting;
+    case "stale": return gameCopy.egress.stale;
+    case "unavailable": return gameCopy.egress.unavailable;
     default: return exit.egress?.method === "ttl-hop"
-      ? `B: ответил промежуточный маршрутизатор. Это нижняя оценка, участок до игры измерен не полностью.${scope ? " " + scope : ""}`
-      : exit.egress?.latencyMs != null ? scope || "B: есть измерение от выхода до адреса игрового сервера."
-        : "B пока не измерен; оценка полного пути через Levik неизвестна.";
+      ? `${gameCopy.egress.lowerBound}${scope ? " " + scope : ""}`
+      : exit.egress?.latencyMs != null ? scope || gameCopy.egress.measured
+        : gameCopy.egress.waiting;
   }
 }
 
 function renderGameOnlyNotice(): string {
   if (!state?.game?.only) return "";
-  return `<div class="game-notice is-info" role="note">${icon("game")}<span><strong>Тариф Levik Game — это не VPN.</strong> Через Levik идут только матчи выбранных игр, сайты и приложения — напрямую. Отметьте игры ниже и нажмите «Включить Game».</span><button class="button compact" data-vpn-trial>Пробный VPN</button></div>`;
+  return `<div class="game-notice is-info" role="note">${icon("game")}<span><strong>${windowsCopy.gameOnlyTitle}</strong> ${windowsCopy.gameOnlyHint}</span><button class="button compact" data-vpn-trial>${windowsCopy.gameTrial}</button></div>`;
 }
 
 /** «Только Game» has no VPN to switch on: the home page leads to Game and to the VPN trial. */
@@ -351,21 +367,21 @@ function renderGameOnlyHome(): string {
   const gameOn = state.settings.gameEnabled === true && ["connected", "connecting", "reconnecting"].includes(state.status);
   const busy = state.busy || ["connecting", "disconnecting", "reconnecting"].includes(state.status);
   return `
-    <header class="page-header"><div><h1>Главная</h1><div class="subtitle">Тариф Levik Game</div></div></header>
+    <header class="page-header"><div><h1>${copy.shell.home}</h1><div class="subtitle">${windowsCopy.gamePlan}</div></div></header>
     <div class="home-grid">
       <section class="connection-card card game-only-card">
         <div class="connection-label">Levik Game</div>
-        <div class="connection-title ${gameOn ? "connected" : ""}">${gameOn ? "Game включён" : "Game выключен"}</div>
+        <div class="connection-title ${gameOn ? "connected" : ""}">${gameOn ? windowsCopy.gameConnected : windowsCopy.gameDisabled}</div>
         <div class="game-only-mark" aria-hidden="true">${icon("game")}</div>
-        <p class="game-only-text">Это не VPN. Через Levik идут только матчи выбранных игр, а сайты, YouTube и мессенджеры открываются напрямую, как без Levik.</p>
+        <p class="game-only-text">${windowsCopy.gameOnlyDetail}</p>
         <div class="game-only-actions">
-          <button class="button primary" data-tab="game">${icon("game")} ${gameOn ? "Маршрут игры" : "Выбрать игры и включить"}</button>
-          ${gameOn ? `<button class="button" id="game-only-off" ${busy ? "disabled" : ""}>${icon("power")} Выключить Game</button>` : ""}
+          <button class="button primary" data-tab="game">${icon("game")} ${gameOn ? windowsCopy.gameRoute : windowsCopy.gameChoose}</button>
+          ${gameOn ? `<button class="button" id="game-only-off" ${busy ? "disabled" : ""}>${icon("power")} ${windowsCopy.gameTurnOff}</button>` : ""}
         </div>
         ${state.status === "error" && state.statusDetail ? `<div class="connection-detail">${escapeHtml(state.statusDetail)}</div>` : ""}
       </section>
       <div class="side-stack">
-        <section class="compact-card card game-only-trial"><h2 class="card-title">Нужен VPN для сайтов?</h2><div class="card-caption">Пробный VPN на 3 дня: обычные серверы для дома и мобильные для белых списков. Карта не нужна.</div><button class="button primary" data-vpn-trial>${icon("shield")} Получить 3 дня бесплатно</button></section>
+        <section class="compact-card card game-only-trial"><h2 class="card-title">${windowsCopy.gameTrialQuestion}</h2><div class="card-caption">${windowsCopy.gameTrialDetail}</div><button class="button primary" data-vpn-trial>${icon("shield")} ${windowsCopy.gameTrialStart}</button></section>
       </div>
     </div>`;
 }
@@ -384,50 +400,50 @@ function renderGame(): string {
   const selected = runtime?.exits.find((exit) => exit.nodeId === runtime.selectedExitId);
   const report = runtime?.matchReport;
   const direct = runtime?.exits.find((exit) => exit.nodeId === "direct")?.direct;
-  const metric = (value: number | null | undefined, approximate = false, lowerBound = false): string => value == null ? "Нет замера" : `${lowerBound ? "от " : ""}${approximate || lowerBound ? "≈" : ""}${Math.round(value)} мс`;
+  const metric = (value: number | null | undefined, approximate = false, lowerBound = false): string => value == null ? gameCopy.game.noMeasurement : `${lowerBound ? gameCopy.game.lowerBoundPrefix : ""}${approximate || lowerBound ? "≈" : ""}${Math.round(value)}${gameCopy.game.ms}`;
   const networkMetric = (exit: GameExitComparison): string => metric(exit.estimatedRttMs, exit.nodeId !== "direct" || exit.approximate, exit.evidence === "lower-bound");
   const routeTitle = carrying && decision
-    ? decision.exitId === "direct" ? "Сейчас игра идёт напрямую" : `Сейчас игра идёт через ${decision.exitName}`
-    : !enabled ? "Режим Game выключен" : "Сейчас нет активного игрового UDP";
-  const protectionText = !carrying ? "Настройка применяется к игровому UDP; сейчас активный поток не обнаружен."
-    : runtime?.protection.reason ?? (runtime?.protection.effective ? `Резервирование активно · путей: ${runtime.protection.pathCount ?? 0}.`
-      : state.settings.gameProtection === false ? "Резервирование выключено." : "Доступен один путь; резервирование сейчас не работает.");
+    ? decision.exitId === "direct" ? gameCopy.game.routeDirect : `${gameCopy.game.routeVia} ${decision.exitName}`
+    : !enabled ? gameCopy.game.disabled : gameCopy.game.noActiveUdp;
+  const protectionText = !carrying ? gameCopy.game.inactiveProtection
+    : runtime?.protection.reason ?? (runtime?.protection.effective ? `${gameCopy.game.protectionPaths} ${runtime.protection.pathCount ?? 0}.`
+      : state.settings.gameProtection === false ? gameCopy.game.protectionOff : gameCopy.game.protectionSingle);
   const nodes = [...new Map(game.routes.map((route) => [route.nodeId ?? route.id, route])).entries()];
   return `
-    <header class="page-header"><div><div class="game-eyebrow">LEVIK GAME</div><h1>Маршрут игры</h1><div class="subtitle">Фактический маршрут основного UDP-соединения и отдельные оценки сети.</div></div><span class="game-access">${icon("check")} Game Squad</span></header>
-    <section class="card game-hero" aria-label="Игровое соединение">
-      <div class="game-hero-top"><div><span class="game-status ${carrying ? "is-live" : ""}"><span class="status-dot ${carrying ? "connected" : "disconnected"}"></span>${carrying ? "Есть игровой UDP-трафик" : !enabled ? "Режим выключен" : state.status !== "connected" ? "VPN не подключён" : game.phase === "degraded" ? "Требуется проверка маршрута" : game.phase === "probing" ? "Проверяем пути до узлов" : active ? "Game включён · ожидаем игровой трафик" : "Ожидание подключения"}</span>
+    <header class="page-header"><div><div class="game-eyebrow">LEVIK GAME</div><h1>${gameCopy.game.title}</h1><div class="subtitle">${gameCopy.game.subtitle}</div></div><span class="game-access">${icon("check")} Game Squad</span></header>
+    <section class="card game-hero" aria-label="${gameCopy.game.connection}">
+      <div class="game-hero-top"><div><span class="game-status ${carrying ? "is-live" : ""}"><span class="status-dot ${carrying ? "connected" : "disconnected"}"></span>${carrying ? gameCopy.game.activeTraffic : !enabled ? gameCopy.game.modeOff : state.status !== "connected" ? gameCopy.game.vpnDisconnected : game.phase === "degraded" ? gameCopy.game.degraded : game.phase === "probing" ? gameCopy.game.probing : active ? gameCopy.game.waitingTraffic : gameCopy.game.waitingConnect}</span>
       <h2>${escapeHtml(routeTitle)}</h2>
-      <p>${runtime?.currentMatch ? `Сервер: ${escapeHtml(runtime.currentMatch.address)}:${runtime.currentMatch.port}${runtime.currentMatch.region || runtime.currentMatch.operator ? ` · ${escapeHtml([runtime.currentMatch.region, runtime.currentMatch.operator].filter(Boolean).join(" · "))}` : ""}` : report?.server ? `Последнее UDP-соединение: ${escapeHtml(report.server.address)}:${report.server.port}${report.exitName ? ` · ${report.exitId === "direct" ? "напрямую" : "через " + escapeHtml(report.exitName)}` : ""}` : match ? `Последний известный сервер: ${escapeHtml(match.address)}:${match.port}. Его прежний выход не подтверждён.` : "Сервер определится по трафику выбранной игры. Содержимое пакетов не читается."}</p>
-      <p class="game-selection">${carrying && decision ? escapeHtml(decision.reason) : "Ожидание трафика не означает прямое подключение: текущий игровой маршрут пока не подтверждён."}</p>
-      ${carrying && (runtime?.activeMatchFlowCount ?? 0) > 1 ? `<p class="game-selection">Активных игровых UDP-соединений: ${runtime?.activeMatchFlowCount}. Выше — основное по числу ответов.${runtime?.mixedMatchExits ? " Другие соединения используют и другие выходы." : ""}</p>` : ""}</div><div class="game-hero-mark" aria-hidden="true">${icon("game")}</div></div>
-      <label class="game-consent game-mode"><input id="game-protection" type="checkbox" ${state.settings.gameProtection !== false ? "checked" : ""} ${busy ? "disabled" : ""}/><span>Защита от потерь <small>${escapeHtml(protectionText)}</small></span></label>
-      ${runtime?.protection.limitedByUpload ? `<p class="game-upload-notice" role="status">${escapeHtml(runtime.protection.reason ?? "Канал отдачи перегружен: временно оставлена одна копия. Защита восстановится после разгрузки.")}</p>` : ""}
-      ${carrying ? `<div class="game-metrics">${decision?.exitId !== "direct" ? `<div><span>A · ПК → выбранный выход</span><strong>${metric(selected?.access?.latencyMs)}</strong></div><div><span>B · выход → сервер игры</span><strong>${metric(selected?.egress?.latencyMs, selected?.egress?.approximate, selected?.egress?.method === "ttl-hop")}</strong></div>` : `<div><span>Маршрут текущего UDP</span><strong>Напрямую</strong></div><div><span>Резервирование через Levik</span><strong>Не применяется</strong></div>`}<div><span>D · оценка прямого пути</span><strong>${metric(direct?.latencyMs, direct?.approximate, direct?.method === "ttl-hop")}</strong></div></div><p class="game-selection">${decision?.exitId !== "direct" ? escapeHtml(gameEgressExplanation(selected)) + " " : ""}Это оценки сети. Пинг самого матча показывает игра.</p>` : ""}
-      <div class="game-hero-bottom"><span class="muted">${enabled && state.status === "connected" ? "Действующие UDP-потоки не переносятся между выходами" : (game.only ? "Без VPN: через Levik идут только матчи" : "Обычный сервер: " + escapeHtml(selectedServer()?.name ?? "автовыбор"))}</span><button class="button ${enabled ? "" : "primary"}" id="game-toggle" ${busy || (!enabled && (!gameProcesses(state.settings).length || !game.routes.length)) ? "disabled" : ""}>${icon("power")} ${enabled ? "Выключить Game" : "Включить Game"}</button></div>
+      <p>${runtime?.currentMatch ? `${gameCopy.game.server} ${escapeHtml(runtime.currentMatch.address)}:${runtime.currentMatch.port}${runtime.currentMatch.region || runtime.currentMatch.operator ? ` · ${escapeHtml([runtime.currentMatch.region, runtime.currentMatch.operator].filter(Boolean).join(" · "))}` : ""}` : report?.server ? `${gameCopy.game.lastUDP} ${escapeHtml(report.server.address)}:${report.server.port}${report.exitName ? ` · ${report.exitId === "direct" ? gameCopy.game.directAdverb : gameCopy.game.viaLower + escapeHtml(report.exitName)}` : ""}` : match ? `${gameCopy.game.lastServer} ${escapeHtml(match.address)}:${match.port}. ${gameCopy.game.previousExitUnknown}` : gameCopy.game.detectServer}</p>
+      <p class="game-selection">${carrying && decision ? escapeHtml(gameRuntimeText(decision.reason)) : gameCopy.game.unconfirmed}</p>
+      ${carrying && (runtime?.activeMatchFlowCount ?? 0) > 1 ? `<p class="game-selection">${gameCopy.game.activeFlows} ${runtime?.activeMatchFlowCount}. ${gameCopy.game.mainFlow}${runtime?.mixedMatchExits ? " " + gameCopy.game.mixedExits : ""}</p>` : ""}</div><div class="game-hero-mark" aria-hidden="true">${icon("game")}</div></div>
+      <label class="game-consent game-mode"><input id="game-protection" type="checkbox" ${state.settings.gameProtection !== false ? "checked" : ""} ${busy ? "disabled" : ""}/><span>${gameCopy.game.lossProtection} <small>${escapeHtml(gameRuntimeText(protectionText))}</small></span></label>
+      ${runtime?.protection.limitedByUpload ? `<p class="game-upload-notice" role="status">${escapeHtml(gameRuntimeText(runtime.protection.reason ?? gameCopy.game.uploadLimited))}</p>` : ""}
+      ${carrying ? `<div class="game-metrics">${decision?.exitId !== "direct" ? `<div><span>${gameCopy.game.access}</span><strong>${metric(selected?.access?.latencyMs)}</strong></div><div><span>${gameCopy.game.egress}</span><strong>${metric(selected?.egress?.latencyMs, selected?.egress?.approximate, selected?.egress?.method === "ttl-hop")}</strong></div>` : `<div><span>${gameCopy.game.udpRoute}</span><strong>${gameCopy.game.direct}</strong></div><div><span>${gameCopy.game.levikRedundancy}</span><strong>${gameCopy.game.notApplicable}</strong></div>`}<div><span>${gameCopy.game.directEstimate}</span><strong>${metric(direct?.latencyMs, direct?.approximate, direct?.method === "ttl-hop")}</strong></div></div><p class="game-selection">${decision?.exitId !== "direct" ? escapeHtml(gameEgressExplanation(selected)) + " " : ""}${gameCopy.game.networkEstimates}</p>` : ""}
+      <div class="game-hero-bottom"><span class="muted">${enabled && state.status === "connected" ? gameCopy.game.retainFlows : (game.only ? gameCopy.game.matchOnly : gameCopy.game.regularServer + escapeHtml(selectedServer()?.name ?? gameCopy.game.autoSelect))}</span><button class="button ${enabled ? "" : "primary"}" id="game-toggle" ${busy || (!enabled && (!gameProcesses(state.settings).length || !game.routes.length)) ? "disabled" : ""}>${icon("power")} ${enabled ? windowsCopy.gameTurnOff : gameCopy.game.turnOn}</button></div>
     </section>
     ${renderGameOnlyNotice()}
     ${renderGameInsights()}
     ${renderGameSessions()}
-    ${game.message ? `<div class="game-notice" role="status">${icon("pulse")}<span>${escapeHtml(game.message)}</span></div>` : ""}
-    ${!game.routes.length ? `<div class="game-notice">В Game Squad пока нет совместимых маршрутов. Обновите подписку после добавления серверов.</div>` : ""}
-    <section class="game-library"><div class="game-section-header"><div><h2>Мои игры</h2><p class="muted">Установленные игры определяются по манифестам Steam, Riot и Epic. Через Game идёт только трафик матча; вход, лаунчер и голос идут как без Game — через VPN или мимо него, по вашим исключениям.</p></div><button class="button compact" id="game-add" ${busy ? "disabled" : ""}>${icon("browse")} Добавить .exe</button></div>
-      <label class="search-field game-search">${icon("search")}<input id="game-search" type="search" placeholder="Найти игру" aria-label="Найти игру" value="${escapeAttribute(gameSearchQuery)}" /></label>
-      <div class="game-grid">${GAMES.map((item) => `<button class="game-tile ${selectedIds.includes(item.id) ? "selected" : ""}" data-game-id="${item.id}" data-game-name="${escapeAttribute(item.name.toLowerCase())}" aria-pressed="${selectedIds.includes(item.id)}" ${busy ? "disabled" : ""}><span class="game-monogram game-art-${item.id}">${escapeHtml(item.initials)}</span><span class="game-tile-copy"><strong>${escapeHtml(item.name)}</strong><small>${game.installedGames?.some((installed) => installed.gameId === item.id) ? "Установлена · " : ""}${escapeHtml(item.genre)}</small></span><span class="game-tile-check">${selectedIds.includes(item.id) ? icon("check") : "+"}</span></button>`).join("")}</div>
-      <p id="game-no-results" class="muted" hidden>Игра не найдена. Добавьте её исполняемый .exe-файл.</p>
-      ${(state.settings.gameProcesses ?? []).length ? `<div class="game-custom">${(state.settings.gameProcesses ?? []).map((name) => `<button class="button compact" data-game-remove="${escapeAttribute(name)}" aria-label="Убрать ${escapeAttribute(name)}" ${busy ? "disabled" : ""}>${escapeHtml(name)} ${icon("close")}</button>`).join("")}</div>` : ""}
+    ${game.message ? `<div class="game-notice" role="status">${icon("pulse")}<span>${escapeHtml(gameRuntimeText(game.message))}</span></div>` : ""}
+    ${!game.routes.length ? `<div class="game-notice">${gameCopy.game.noRoutes}</div>` : ""}
+    <section class="game-library"><div class="game-section-header"><div><h2>${gameCopy.game.myGames}</h2><p class="muted">${gameCopy.game.libraryHelp}</p></div><button class="button compact" id="game-add" ${busy ? "disabled" : ""}>${icon("browse")} ${gameCopy.game.addExecutable}</button></div>
+      <label class="search-field game-search">${icon("search")}<input id="game-search" type="search" placeholder="${gameCopy.game.search}" aria-label="${gameCopy.game.search}" value="${escapeAttribute(gameSearchQuery)}" /></label>
+      <div class="game-grid">${GAMES.map((item) => `<button class="game-tile ${selectedIds.includes(item.id) ? "selected" : ""}" data-game-id="${item.id}" data-game-name="${escapeAttribute(item.name.toLowerCase())}" aria-pressed="${selectedIds.includes(item.id)}" ${busy ? "disabled" : ""}><span class="game-monogram game-art-${item.id}">${escapeHtml(item.initials)}</span><span class="game-tile-copy"><strong>${escapeHtml(item.name)}</strong><small>${game.installedGames?.some((installed) => installed.gameId === item.id) ? gameCopy.game.installed : ""}${escapeHtml(gameCopy.genres[item.genre])}</small></span><span class="game-tile-check">${selectedIds.includes(item.id) ? icon("check") : "+"}</span></button>`).join("")}</div>
+      <p id="game-no-results" class="muted" hidden>${gameCopy.game.gameNotFound}</p>
+      ${(state.settings.gameProcesses ?? []).length ? `<div class="game-custom">${(state.settings.gameProcesses ?? []).map((name) => `<button class="button compact" data-game-remove="${escapeAttribute(name)}" aria-label="${gameCopy.game.remove} ${escapeAttribute(name)}" ${busy ? "disabled" : ""}>${escapeHtml(name)} ${icon("close")}</button>`).join("")}</div>` : ""}
     </section>
-    <section class="card game-routes"><div class="game-section-header"><div><h2>Сравнение оценок сети${match ? " до игрового сервера" : ""}</h2><p class="muted">Эти замеры сравнивают варианты пути. Фактический маршрут игры указан выше.</p></div><button class="button compact" id="game-measure" ${!enabled || state.status !== "connected" || game.phase === "probing" || busy ? "disabled" : ""}>${icon("refresh")} Проверить</button></div>
-      <label class="game-route-preference"><span>Предпочитаемый выход · для нового UDP-соединения</span><select id="game-route-select" ${busy ? "disabled" : ""}><option value="" ${!state.settings.gameRouteId ? "selected" : ""}>Автоматически</option>${nodes.map(([nodeId, route]) => `<option value="${escapeAttribute(nodeId)}" ${state?.settings.gameRouteId === nodeId || state?.settings.gameRouteId === route.id ? "selected" : ""}>${escapeHtml(game.nodes?.find((node) => node.nodeId === nodeId)?.name ?? runtime?.exits.find((exit) => exit.nodeId === nodeId)?.name ?? route.name)}</option>`).join("")}</select></label>
-      ${runtime?.nextRouteDecision ? `<p class="game-footnote">Выбор для нового UDP-соединения: <strong>${escapeHtml(runtime.nextRouteDecision.exitName)}</strong>. ${escapeHtml(runtime.nextRouteDecision.reason)} Уже открытые соединения сохраняют выход.</p>` : ""}
-      <div class="game-route-list">${runtime?.exits.length ? runtime.exits.map((exit) => `<div class="game-route-row"><div class="game-route-title">${icon("server")}<span><strong>${escapeHtml(exit.name)}</strong><small>${exit.state === "draining" ? "Обслуживание · новые потоки не принимаются" : exit.state === "disabled" ? "Отключён" : exit.nodeId === "direct" ? "Измерение прямого пути через физический интерфейс" : escapeHtml(gameEgressExplanation(exit))}</small><small>${exit.nodeId === "direct" ? `D ${metric(exit.direct?.latencyMs, exit.direct?.approximate, exit.direct?.method === "ttl-hop")}` : `A ${metric(exit.access?.latencyMs)} · B ${metric(exit.egress?.latencyMs, exit.egress?.approximate, exit.egress?.method === "ttl-hop")}`} · потери зондов ${exit.lossPercent == null ? "неизвестны" : Math.round(exit.lossPercent * 10) / 10 + "%"}</small></span></div><span><strong>${networkMetric(exit)}</strong><small>${carrying && exit.nodeId === decision?.exitId ? "Текущее основное UDP-соединение" : exit.nodeId === runtime.nextRouteDecision?.exitId ? "Выбор для нового соединения" : "Вариант для сравнения"}</small>${exit.evidence === "lower-bound" ? "<small>Нижняя оценка части пути</small>" : ""}</span></div>`).join("") : nodes.map(([nodeId, route]) => {
+    <section class="card game-routes"><div class="game-section-header"><div><h2>${gameCopy.game.compare}${match ? gameCopy.game.compareServerSuffix : ""}</h2><p class="muted">${gameCopy.game.compareHelp}</p></div><button class="button compact" id="game-measure" ${!enabled || state.status !== "connected" || game.phase === "probing" || busy ? "disabled" : ""}>${icon("refresh")} ${gameCopy.game.check}</button></div>
+      <label class="game-route-preference"><span>${gameCopy.game.preferredExit}</span><select id="game-route-select" ${busy ? "disabled" : ""}><option value="" ${!state.settings.gameRouteId ? "selected" : ""}>${copy.servers.automatic}</option>${nodes.map(([nodeId, route]) => `<option value="${escapeAttribute(nodeId)}" ${state?.settings.gameRouteId === nodeId || state?.settings.gameRouteId === route.id ? "selected" : ""}>${escapeHtml(game.nodes?.find((node) => node.nodeId === nodeId)?.name ?? runtime?.exits.find((exit) => exit.nodeId === nodeId)?.name ?? route.name)}</option>`).join("")}</select></label>
+      ${runtime?.nextRouteDecision ? `<p class="game-footnote">${gameCopy.game.nextChoice} <strong>${escapeHtml(gameRuntimeText(runtime.nextRouteDecision.exitName))}</strong>. ${escapeHtml(gameRuntimeText(runtime.nextRouteDecision.reason))} ${gameCopy.game.keepExisting}</p>` : ""}
+      <div class="game-route-list">${runtime?.exits.length ? runtime.exits.map((exit) => `<div class="game-route-row"><div class="game-route-title">${icon("server")}<span><strong>${escapeHtml(gameRuntimeText(exit.name))}</strong><small>${exit.state === "draining" ? gameCopy.game.draining : exit.state === "disabled" ? gameCopy.game.nodeOff : exit.nodeId === "direct" ? gameCopy.game.physicalPath : escapeHtml(gameEgressExplanation(exit))}</small><small>${exit.nodeId === "direct" ? `D ${metric(exit.direct?.latencyMs, exit.direct?.approximate, exit.direct?.method === "ttl-hop")}` : `A ${metric(exit.access?.latencyMs)} · B ${metric(exit.egress?.latencyMs, exit.egress?.approximate, exit.egress?.method === "ttl-hop")}`} · ${gameCopy.game.probeLoss} ${exit.lossPercent == null ? gameCopy.game.unknown : Math.round(exit.lossPercent * 10) / 10 + "%"}</small></span></div><span><strong>${networkMetric(exit)}</strong><small>${carrying && exit.nodeId === decision?.exitId ? gameCopy.game.currentFlow : exit.nodeId === runtime.nextRouteDecision?.exitId ? gameCopy.game.nextFlow : gameCopy.game.candidate}</small>${exit.evidence === "lower-bound" ? `<small>${gameCopy.game.lowerBound}</small>` : ""}</span></div>`).join("") : nodes.map(([nodeId, route]) => {
         const qualities = game.routes.filter((item) => (item.nodeId ?? item.id) === nodeId).map((item) => game.quality[item.id]).filter((item) => item?.latencyMs != null);
         const best = qualities.sort((a, b) => a!.latencyMs! - b!.latencyMs!)[0];
-        return `<div class="game-route-row"><div class="game-route-title">${icon("server")}<span><strong>${escapeHtml(game.nodes?.find((node) => node.nodeId === nodeId)?.name ?? route.name)}</strong><small>${match ? "Есть адрес игры; оценка пути до него пока недоступна" : "Пока измерен только путь до узла; игровой сервер ещё не обнаружен"}</small></span></div><span>${metric(best?.latencyMs)}<small>Только участок A</small></span></div>`;
+        return `<div class="game-route-row"><div class="game-route-title">${icon("server")}<span><strong>${escapeHtml(game.nodes?.find((node) => node.nodeId === nodeId)?.name ?? route.name)}</strong><small>${match ? gameCopy.game.serverKnown : gameCopy.game.onlyAccessKnown}</small></span></div><span>${metric(best?.latencyMs)}<small>${gameCopy.game.segmentA}</small></span></div>`;
       }).join("")}</div>
-      <p class="game-footnote">A — эхо от ПК до реле выхода, включая межузловой участок при его использовании. B — от выхода до игры, D — прямой путь. ≈ — оценка сети; «от» означает нижнюю оценку по ответу промежуточного маршрутизатора. Она не доказывает преимущество над полностью измеренным путём. Потери зондов не равны потерям игровых пакетов. Точный пинг матча показывает игра.</p>
-      ${match?.region || match?.operator ? `<p class="game-footnote">Для подключённой базы DB-IP Lite: <button class="game-attribution-link" id="game-data-source">© DB-IP.com</button> · <button class="game-attribution-link" id="game-data-license">CC BY 4.0</button>. Подпись зависит от офлайн-базы узла и может быть неточной.</p>` : ""}
-      <label class="game-consent"><input id="game-region-telemetry" type="checkbox" ${state.settings.gameRegionTelemetry === true ? "checked" : ""}/><span>Помогать выбирать города новых узлов <small>Только по согласию: страна и число матчей, без IP, аккаунта, устройства и идентификаторов сессий. Локальная история /24 не отправляется.</small></span></label>
+      <p class="game-footnote">${gameCopy.game.measureHelp}</p>
+      ${match?.region || match?.operator ? `<p class="game-footnote">${gameCopy.game.attribution} <button class="game-attribution-link" id="game-data-source">© DB-IP.com</button> · <button class="game-attribution-link" id="game-data-license">CC BY 4.0</button>. ${gameCopy.game.attributionHelp}</p>` : ""}
+      <label class="game-consent"><input id="game-region-telemetry" type="checkbox" ${state.settings.gameRegionTelemetry === true ? "checked" : ""}/><span>${gameCopy.game.consent} <small>${gameCopy.game.consentHelp}</small></span></label>
     </section>`;
 }
 
@@ -457,59 +473,59 @@ function renderGameInsights(): string {
   const meshLinks = (runtime?.meshRows ?? []).flatMap((row) => row.neighbors
     .filter((neighbor) => neighbor.nodeId === decision?.exitId && paths.some((path) => path.entryNodeId === row.nodeId && path.entryNodeId !== path.exitNodeId))
     .map((neighbor) => ({ entry: row.nodeId, exit: neighbor.nodeId, quality: neighbor.quality }))).slice(0, 8);
-  const metric = (value: number | null | undefined): string => value == null ? "—" : Math.round(value).toLocaleString("ru-RU");
-  const emptyHistory = good.length === 1 ? "Есть одна оценка сети. Для графика нужны хотя бы две."
-    : match ? `Сервер игры обнаружен, но пригодных оценок пути ещё нет. ${decision?.exitId !== "direct" ? gameEgressExplanation(selected) : "Прямой путь пока не измерен."}`
-      : "Ожидаем игровой UDP-трафик, чтобы определить адрес сервера и начать измерения.";
-  const reportLoss = report?.exitId === "direct" ? "Не измеряются" : report?.lossPercent == null ? "Недостаточно данных"
-    : report.lossPercent > 0 && report.lossPercent < .1 ? "< 0,1%" : report.lossPercent.toLocaleString("ru-RU", { maximumFractionDigits: 1 }) + "%";
-  return `<section class="card game-insights" aria-label="Диагностика игрового соединения">
-    <div class="game-section-header"><div><div class="game-eyebrow">ИГРОВОЙ ПУТЬ</div><h2>ПК → ${decision?.exitId === "direct" ? "сервер игры" : "выход → сервер игры"}</h2></div><span class="game-live-label">${decision ? escapeHtml(decision.exitName) : "Нет активного игрового UDP"}</span></div>
-    ${decision ? `<div class="game-flow"><div class="game-flow-origin">${icon("devices")}<strong>Твой ПК</strong></div><div class="game-flow-paths">${paths.length ? paths.map((path, index) => `<div class="game-path ${path.active ? "responding" : "silent"}"><span class="game-path-number">${index + 1}</span><div><strong>${escapeHtml(game.nodes?.find((node) => node.nodeId === path.entryNodeId)?.name ?? runtime?.exits.find((exit) => exit.nodeId === path.entryNodeId)?.name ?? game.routes.find((route) => route.id === path.routeId)?.name ?? "Игровой вход")} → ${escapeHtml(decision.exitName)}</strong><small>${path.active ? "Выбран для передачи копий" : "Не используется текущим соединением"}</small></div><b>${metric(path.latencyMs)} мс</b></div>`).join("") : `<div class="game-path"><div><strong>${decision.exitId === "direct" ? "Напрямую, без VPN" : escapeHtml(decision.exitName)}</strong></div></div>`}<div class="game-path"><span class="game-path-number">→</span><div><strong>${escapeHtml(runtime?.currentMatch?.address ?? "Сервер игры")}${runtime?.currentMatch ? ":" + runtime.currentMatch.port : ""}</strong><small>Выход закреплён на время этого UDP-соединения</small></div>${icon("game")}</div></div></div>${paths.length ? `<p class="game-footnote">Узлов-входов: ${entryNodes.size} · путей: ${paths.length} · копии сейчас идут через ${activeEntries.size} ${activeEntries.size === 1 ? "узел" : "узла"}</p>` : ""}${singleNode ? `<div class="game-notice" role="status">${icon("pulse")}<span>Резерв только по протоколам: все копии идут через один узел, второй узел сейчас недоступен или слишком медленный. Если этот узел упадёт, соединение прервётся.</span></div>` : ""}` : `<p class="game-footnote">${report?.exitName ? `Последнее завершённое соединение использовало ${report.exitId === "direct" ? "прямой путь" : "выход " + escapeHtml(report.exitName)}. Это история, а не текущий маршрут.` : "Фактический маршрут появится после обнаружения игрового UDP-трафика."}</p>`}
-    ${meshLinks.length ? `<div class="game-mesh"><h3>Межузловые задержки M</h3><table><caption>Участки текущих входов к выбранному выходу по WireGuard.</caption><thead><tr><th scope="col">Вход → выход</th><th scope="col">RTT</th><th scope="col">Потери</th></tr></thead><tbody>${meshLinks.map((link) => `<tr><th scope="row">${escapeHtml(game.nodes?.find((node) => node.nodeId === link.entry)?.name ?? runtime?.exits.find((exit) => exit.nodeId === link.entry)?.name ?? "Игровой вход")} → ${escapeHtml(selected?.name ?? "Игровой выход")}</th><td>${metric(link.quality.latencyMs)} мс</td><td>${link.quality.lossPercent.toLocaleString("ru-RU", { maximumFractionDigits: 1 })}%</td></tr>`).join("")}</tbody></table></div>` : ""}
-    <div class="game-chart-heading"><strong>История оценок сети ≈</strong><span>${good.length ? `Оценок: ${good.length}${lowerBoundHistory ? " · есть нижние оценки" : ""}` : match ? "Сервер определён · нет оценок пути" : "Ожидание игрового сервера"}</span></div>
-    ${good.length > 1 ? `<svg class="game-chart" viewBox="0 0 600 132" role="img" aria-label="История оценок сети, не точный пинг игры${lowerBoundHistory ? "; включает нижние оценки части пути" : ""}"><path class="game-chart-grid" d="M12 18H588 M12 65H588 M12 112H588"/><path class="game-chart-line" d="${drawing}"/><text x="12" y="130">${Math.ceil(maximum)} мс · верх шкалы</text><text x="588" y="130" text-anchor="end">последняя оценка</text></svg>` : `<div class="game-chart-empty">${icon("pulse")}<span>${escapeHtml(emptyHistory)}</span></div>`}
-    ${report ? `<div class="game-chart-heading"><strong>Последнее игровое UDP-соединение · ${Math.max(1, Math.round(report.durationMs / 60_000))} мин</strong><span>Оценки сети, не пинг игры</span></div><p class="game-footnote">${report.server ? `${escapeHtml(report.server.address)}:${report.server.port} · ` : ""}${report.exitName ? report.exitId === "direct" ? "Напрямую, без VPN." : `Через ${escapeHtml(report.exitName)}.` : "Исторический выход не записан."}${report.protection && report.exitId !== "direct" ? ` Максимум путей передачи за соединение: ${report.protection.pathCount}.` : ""}${report.routeDecision ? " " + escapeHtml(report.routeDecision.reason) : ""}${report.lowerBound ? " Есть нижние оценки части пути; это не полный RTT до игры." : ""}${report.averageRttMs == null ? " Пригодных оценок задержки не было. Прочерки не означают нулевой пинг." : ""}</p><div class="game-proof"><div><strong>${report.averageRttMs == null ? "—" : (report.lowerBound ? "от ≈" : "≈") + metric(report.averageRttMs) + " мс"}</strong><span>Средняя оценка сети</span></div><div><strong>${report.p95RttMs == null ? "—" : (report.lowerBound ? "от ≈" : "≈") + metric(report.p95RttMs) + " мс"}</strong><span>p95 оценки сети</span></div><div><strong>${report.jitterMs == null ? "—" : metric(report.jitterMs) + " мс"}</strong><span>Разброс оценок, не джиттер игры</span></div><div><strong>${reportLoss}</strong><span>Пропуски ответов на участке реле → ПК после резервирования</span></div><div><strong>${report.exitId === "direct" ? "Не применяется" : report.rescuedPackets.toLocaleString("ru-RU")}</strong><span>Ответов доставлено копией при пропуске основного пути</span></div><div><strong>${report.receivedPackets.toLocaleString("ru-RU")}</strong><span>Уникальных ответов передано игровому соединению</span></div></div>` : ""}
-    <p class="game-footnote">Счётчик пропусков видит только ответы от реле до ПК и не видит потери до реле или в сторону игрового сервера. Самые последние ответы включаются в итог с задержкой. Удалённые дубликаты не считаются потерями. Прямой UDP этим способом не измеряется. История маршрутов хранится только на этом компьютере.</p>
+  const metric = (value: number | null | undefined): string => value == null ? "—" : Math.round(value).toLocaleString(gameNumberLocale);
+  const emptyHistory = good.length === 1 ? gameCopy.insights.oneEstimate
+    : match ? `${gameCopy.insights.serverWithoutEstimate} ${decision?.exitId !== "direct" ? gameEgressExplanation(selected) : gameCopy.insights.directNotMeasured}`
+      : gameCopy.insights.waitingTraffic;
+  const reportLoss = report?.exitId === "direct" ? gameCopy.insights.notMeasured : report?.lossPercent == null ? gameCopy.insights.notEnough
+    : report.lossPercent > 0 && report.lossPercent < .1 ? gameCopy.insights.smallLoss : report.lossPercent.toLocaleString(gameNumberLocale, { maximumFractionDigits: 1 }) + "%";
+  return `<section class="card game-insights" aria-label="${gameCopy.insights.diagnostics}">
+    <div class="game-section-header"><div><div class="game-eyebrow">${gameCopy.insights.path}</div><h2>${gameCopy.insights.pc} ${decision?.exitId === "direct" ? gameCopy.insights.serverLower : gameCopy.insights.exitToServer}</h2></div><span class="game-live-label">${decision ? escapeHtml(gameRuntimeText(decision.exitName)) : gameCopy.insights.noActive}</span></div>
+    ${decision ? `<div class="game-flow"><div class="game-flow-origin">${icon("devices")}<strong>${gameCopy.insights.yourPC}</strong></div><div class="game-flow-paths">${paths.length ? paths.map((path, index) => `<div class="game-path ${path.active ? "responding" : "silent"}"><span class="game-path-number">${index + 1}</span><div><strong>${escapeHtml(game.nodes?.find((node) => node.nodeId === path.entryNodeId)?.name ?? runtime?.exits.find((exit) => exit.nodeId === path.entryNodeId)?.name ?? game.routes.find((route) => route.id === path.routeId)?.name ?? gameCopy.insights.entry)} → ${escapeHtml(gameRuntimeText(decision.exitName))}</strong><small>${path.active ? gameCopy.insights.replicates : gameCopy.insights.unused}</small></div><b>${metric(path.latencyMs)}${gameCopy.game.ms}</b></div>`).join("") : `<div class="game-path"><div><strong>${decision.exitId === "direct" ? gameCopy.insights.directNoVpn : escapeHtml(gameRuntimeText(decision.exitName))}</strong></div></div>`}<div class="game-path"><span class="game-path-number">→</span><div><strong>${escapeHtml(runtime?.currentMatch?.address ?? gameCopy.insights.server)}${runtime?.currentMatch ? ":" + runtime.currentMatch.port : ""}</strong><small>${gameCopy.insights.pinned}</small></div>${icon("game")}</div></div></div>${paths.length ? `<p class="game-footnote">${gameCopy.insights.nodes} ${entryNodes.size} · ${gameCopy.insights.paths} ${paths.length} · ${gameCopy.insights.copiesVia} ${activeEntries.size} ${activeEntries.size === 1 ? gameCopy.insights.node : gameCopy.insights.nodesPlural}</p>` : ""}${singleNode ? `<div class="game-notice" role="status">${icon("pulse")}<span>${gameCopy.insights.singleNode}</span></div>` : ""}` : `<p class="game-footnote">${report?.exitName ? `${gameCopy.insights.lastConnection} ${report.exitId === "direct" ? gameCopy.insights.directObject : gameCopy.insights.exitPrefix + escapeHtml(report.exitName)}. ${gameCopy.insights.historyOnly}` : gameCopy.insights.routePending}</p>`}
+    ${meshLinks.length ? `<div class="game-mesh"><h3>${gameCopy.insights.mesh}</h3><table><caption>${gameCopy.insights.meshCaption}</caption><thead><tr><th scope="col">${gameCopy.insights.entryToExit}</th><th scope="col">RTT</th><th scope="col">${gameCopy.insights.loss}</th></tr></thead><tbody>${meshLinks.map((link) => `<tr><th scope="row">${escapeHtml(game.nodes?.find((node) => node.nodeId === link.entry)?.name ?? runtime?.exits.find((exit) => exit.nodeId === link.entry)?.name ?? gameCopy.insights.entry)} → ${escapeHtml(selected?.name ?? gameCopy.insights.exit)}</th><td>${metric(link.quality.latencyMs)}${gameCopy.game.ms}</td><td>${link.quality.lossPercent.toLocaleString(gameNumberLocale, { maximumFractionDigits: 1 })}%</td></tr>`).join("")}</tbody></table></div>` : ""}
+    <div class="game-chart-heading"><strong>${gameCopy.insights.estimateHistory}</strong><span>${good.length ? `${gameCopy.insights.estimateCount} ${good.length}${lowerBoundHistory ? gameCopy.insights.includesBounds : ""}` : match ? gameCopy.insights.noEstimates : gameCopy.insights.waitingServer}</span></div>
+    ${good.length > 1 ? `<svg class="game-chart" viewBox="0 0 600 132" role="img" aria-label="${gameCopy.insights.chartLabel}${lowerBoundHistory ? gameCopy.insights.chartBound : ""}"><path class="game-chart-grid" d="M12 18H588 M12 65H588 M12 112H588"/><path class="game-chart-line" d="${drawing}"/><text x="12" y="130">${Math.ceil(maximum)}${gameCopy.game.ms}${gameCopy.insights.scale}</text><text x="588" y="130" text-anchor="end">${gameCopy.insights.latest}</text></svg>` : `<div class="game-chart-empty">${icon("pulse")}<span>${escapeHtml(emptyHistory)}</span></div>`}
+    ${report ? `<div class="game-chart-heading"><strong>${gameCopy.insights.lastReport} ${Math.max(1, Math.round(report.durationMs / 60_000))}${gameCopy.insights.minutes}</strong><span>${gameCopy.insights.estimateLabel}</span></div><p class="game-footnote">${report.server ? `${escapeHtml(report.server.address)}:${report.server.port} · ` : ""}${report.exitName ? report.exitId === "direct" ? gameCopy.insights.directSentence : `${gameCopy.insights.viaPrefix}${escapeHtml(report.exitName)}.` : gameCopy.insights.noHistoricalExit}${report.protection && report.exitId !== "direct" ? ` ${gameCopy.insights.maxPaths} ${report.protection.pathCount}.` : ""}${report.routeDecision ? " " + escapeHtml(gameRuntimeText(report.routeDecision.reason)) : ""}${report.lowerBound ? " " + gameCopy.insights.includesPartial : ""}${report.averageRttMs == null ? " " + gameCopy.insights.undefinedEstimates : ""}</p><div class="game-proof"><div><strong>${report.averageRttMs == null ? "—" : (report.lowerBound ? gameCopy.game.lowerBoundPrefix + "≈" : "≈") + metric(report.averageRttMs) + gameCopy.game.ms}</strong><span>${gameCopy.insights.average}</span></div><div><strong>${report.p95RttMs == null ? "—" : (report.lowerBound ? gameCopy.game.lowerBoundPrefix + "≈" : "≈") + metric(report.p95RttMs) + gameCopy.game.ms}</strong><span>${gameCopy.insights.p95}</span></div><div><strong>${report.jitterMs == null ? "—" : metric(report.jitterMs) + gameCopy.game.ms}</strong><span>${gameCopy.insights.jitter}</span></div><div><strong>${reportLoss}</strong><span>${gameCopy.insights.relayLoss}</span></div><div><strong>${report.exitId === "direct" ? gameCopy.game.notApplicable : report.rescuedPackets.toLocaleString(gameNumberLocale)}</strong><span>${gameCopy.insights.rescued}</span></div><div><strong>${report.receivedPackets.toLocaleString(gameNumberLocale)}</strong><span>${gameCopy.insights.unique}</span></div></div>` : ""}
+    <p class="game-footnote">${gameCopy.insights.proofHelp}</p>
   </section>`;
 }
 
 function renderGameSessions(): string {
   const sessions = (state?.game?.sessions ?? []).slice(0, 10);
   const connected = state?.status === "connected";
-  const number = (value: number): string => value.toLocaleString("ru-RU");
-  const ping = (value: number | null, lowerBound: boolean): string => value == null ? "—" : `${lowerBound ? "от " : ""}≈${Math.round(value)} мс`;
-  const loss = (session: GameSessionRecord): string => session.direct ? "не измеряются" : session.lossPercent == null ? "нет данных"
-    : session.lossPercent > 0 && session.lossPercent < .1 ? "< 0,1%" : session.lossPercent.toLocaleString("ru-RU", { maximumFractionDigits: 1 }) + "%";
-  const when = (at: number): string => new Date(at).toLocaleString("ru-RU", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
-  const minutes = (ms: number): string => ms < 60_000 ? `${Math.max(1, Math.round(ms / 1000))} с` : `${Math.round(ms / 60_000)} мин`;
+  const number = (value: number): string => value.toLocaleString(gameNumberLocale);
+  const ping = (value: number | null, lowerBound: boolean): string => value == null ? "—" : `${lowerBound ? gameCopy.game.lowerBoundPrefix : ""}≈${Math.round(value)}${gameCopy.game.ms}`;
+  const loss = (session: GameSessionRecord): string => session.direct ? gameCopy.sessions.unmeasured : session.lossPercent == null ? gameCopy.sessions.noData
+    : session.lossPercent > 0 && session.lossPercent < .1 ? gameCopy.insights.smallLoss : session.lossPercent.toLocaleString(gameNumberLocale, { maximumFractionDigits: 1 }) + "%";
+  const when = (at: number): string => new Date(at).toLocaleString(gameNumberLocale, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+  const minutes = (ms: number): string => ms < 60_000 ? `${Math.max(1, Math.round(ms / 1000))}${gameCopy.sessions.seconds}` : `${Math.round(ms / 60_000)}${gameCopy.sessions.minutes}`;
   const rows = sessions.map((session) => {
     const live = session.live && connected;
     const total = session.paths.reduce((sum, path) => sum + path.packets, 0);
     const top = session.paths[0];
-    const name = GAMES.find((item) => item.id === session.gameId)?.name ?? "Своя игра";
-    const route = session.direct ? "Напрямую" : top && total ? `${top.name} · ${Math.round(top.packets / total * 100)}%` : session.exitName;
+    const name = GAMES.find((item) => item.id === session.gameId)?.name ?? gameCopy.sessions.custom;
+    const route = session.direct ? gameCopy.game.direct : top && total ? `${top.name} · ${Math.round(top.packets / total * 100)}%` : session.exitName;
     return `<details class="game-session" data-game-session="${escapeAttribute(session.id)}" ${openGameSession === session.id ? "open" : ""}>
-      <summary><span class="game-session-title"><strong>${escapeHtml(name)}${live ? ` <span class="game-session-live">идёт</span>` : ""}</strong><small>${escapeHtml(when(session.startedAt))} · ${minutes(session.durationMs)}${session.region ? ` · ${escapeHtml(session.region)}` : ""}</small></span>
-      <span class="game-session-value"><strong>${ping(session.averageRttMs, session.lowerBound)}</strong><small>средний пинг</small></span>
-      <span class="game-session-value"><strong>${escapeHtml(loss(session))}</strong><small>потери</small></span>
-      <span class="game-session-route"><strong>${escapeHtml(route)}</strong><small>${session.direct ? "без резервирования" : `выход ${escapeHtml(session.exitName)}`}</small></span></summary>
+      <summary><span class="game-session-title"><strong>${escapeHtml(name)}${live ? ` <span class="game-session-live">${gameCopy.sessions.live}</span>` : ""}</strong><small>${escapeHtml(when(session.startedAt))} · ${minutes(session.durationMs)}${session.region ? ` · ${escapeHtml(session.region)}` : ""}</small></span>
+      <span class="game-session-value"><strong>${ping(session.averageRttMs, session.lowerBound)}</strong><small>${gameCopy.sessions.average}</small></span>
+      <span class="game-session-value"><strong>${escapeHtml(loss(session))}</strong><small>${gameCopy.sessions.loss}</small></span>
+      <span class="game-session-route"><strong>${escapeHtml(route)}</strong><small>${session.direct ? gameCopy.sessions.noRedundancy : `${gameCopy.sessions.exitPrefix} ${escapeHtml(session.exitName)}`}</small></span></summary>
       <div class="game-session-body">
         <div class="game-proof">
-          <div><strong>${ping(session.minRttMs, session.lowerBound)}</strong><span>Минимальный пинг</span></div>
-          <div><strong>${ping(session.p95RttMs, session.lowerBound)}</strong><span>p95 — 95% времени пинг был не выше</span></div>
-          <div><strong>${session.jitterMs == null ? "—" : Math.round(session.jitterMs) + " мс"}</strong><span>Разброс пинга</span></div>
-          <div><strong>${escapeHtml(loss(session))}</strong><span>Потери ответов после резервирования${session.lostPackets ? ` · ${number(session.lostPackets)} пак.` : ""}</span></div>
-          <div><strong>${number(session.sentPackets)} / ${number(session.receivedPackets)}</strong><span>Пакетов отправлено / получено</span></div>
-          <div><strong>${session.direct ? "—" : number(session.rescuedPackets + session.recoveredPackets)}</strong><span>Спасено копиями и избыточным кодом${session.recoveredPackets ? ` · из них FEC ${number(session.recoveredPackets)}` : ""}</span></div>
+          <div><strong>${ping(session.minRttMs, session.lowerBound)}</strong><span>${gameCopy.sessions.minPing}</span></div>
+          <div><strong>${ping(session.p95RttMs, session.lowerBound)}</strong><span>${gameCopy.sessions.p95}</span></div>
+          <div><strong>${session.jitterMs == null ? "—" : Math.round(session.jitterMs) + gameCopy.game.ms}</strong><span>${gameCopy.sessions.jitter}</span></div>
+          <div><strong>${escapeHtml(loss(session))}</strong><span>${gameCopy.sessions.lossAfter}${session.lostPackets ? ` · ${number(session.lostPackets)}${gameCopy.sessions.packets}` : ""}</span></div>
+          <div><strong>${number(session.sentPackets)} / ${number(session.receivedPackets)}</strong><span>${gameCopy.sessions.sentReceived}</span></div>
+          <div><strong>${session.direct ? "—" : number(session.rescuedPackets + session.recoveredPackets)}</strong><span>${gameCopy.sessions.rescued}${session.recoveredPackets ? `${gameCopy.sessions.fec} ${number(session.recoveredPackets)}` : ""}</span></div>
         </div>
-        ${session.paths.length ? `<table class="game-session-paths"><caption>Какой путь первым доставил ответы игры. Путей за матч: до ${session.pathCount}.</caption><thead><tr><th scope="col">Сервер</th><th scope="col">Пакетов первым</th><th scope="col">Доля</th></tr></thead><tbody>${session.paths.map((path) => `<tr><th scope="row">${escapeHtml(path.name)}</th><td>${number(path.packets)}</td><td><span class="game-session-share" aria-hidden="true"><span data-progress="${total ? Math.round(path.packets / total * 100) : 0}"></span></span>${total ? Math.round(path.packets / total * 100) : 0}%</td></tr>`).join("")}</tbody></table>` : `<p class="game-footnote">${session.direct ? "Матч шёл напрямую: пакеты через узлы Levik не передавались." : "Счётчики путей недоступны для этого матча."}</p>`}
+        ${session.paths.length ? `<table class="game-session-paths"><caption>${gameCopy.sessions.pathSummary} ${session.pathCount}.</caption><thead><tr><th scope="col">${gameCopy.sessions.server}</th><th scope="col">${gameCopy.sessions.first}</th><th scope="col">${gameCopy.sessions.share}</th></tr></thead><tbody>${session.paths.map((path) => `<tr><th scope="row">${escapeHtml(path.name)}</th><td>${number(path.packets)}</td><td><span class="game-session-share" aria-hidden="true"><span data-progress="${total ? Math.round(path.packets / total * 100) : 0}"></span></span>${total ? Math.round(path.packets / total * 100) : 0}%</td></tr>`).join("")}</tbody></table>` : `<p class="game-footnote">${session.direct ? gameCopy.sessions.directHelp : gameCopy.sessions.noCounters}</p>`}
       </div>
     </details>`;
   }).join("");
-  return `<section class="card game-sessions" aria-label="История игровых сессий">
-    <div class="game-section-header"><div><div class="game-eyebrow">ИСТОРИЯ</div><h2>Последние матчи</h2><p class="muted">Пинг здесь — оценка сети до сервера игры (≈), а не число из игры. Хранится только на этом компьютере.</p></div></div>
-    ${rows ? `<div class="game-session-list">${rows}</div>` : `<div class="game-chart-empty">${icon("pulse")}<span>Здесь появятся матчи после первой игры через Game: пинг, потери и серверы, которые передали больше всего пакетов.</span></div>`}
+  return `<section class="card game-sessions" aria-label="${gameCopy.sessions.aria}">
+    <div class="game-section-header"><div><div class="game-eyebrow">${gameCopy.sessions.history}</div><h2>${gameCopy.sessions.recent}</h2><p class="muted">${gameCopy.sessions.help}</p></div></div>
+    ${rows ? `<div class="game-session-list">${rows}</div>` : `<div class="game-chart-empty">${icon("pulse")}<span>${gameCopy.sessions.empty}</span></div>`}
   </section>`;
 }
 
@@ -527,57 +543,62 @@ function applyGameFilter(): void {
 function renderHome(): string {
   if (!state) return "";
   if (state.game?.only) return renderGameOnlyHome();
+  const home = copy.home;
   const connected = state.status === "connected";
   const transitional = ["connecting", "disconnecting", "reconnecting"].includes(state.status);
   const disconnectAction = ["connected", "connecting", "reconnecting"].includes(state.status) || (state.status === "error" && state.settings.killSwitch);
   const server = state.hotSwitch?.phase === "uncertain" ? null : selectedServer();
   return `
-    <header class="page-header"><div><h1>Главная</h1><div class="subtitle">${state.game?.only ? "Тариф Levik Game" : "Защищённый доступ к интернету"}</div></div></header>
+    <header class="page-header"><div><h1>${copy.shell.home}</h1><div class="subtitle">${state.game?.only ? windowsCopy.gamePlan : home.subtitle}</div></div></header>
     ${renderGameOnlyNotice()}
     <div class="home-grid">
       <section class="connection-card card">
-        <div class="connection-label">Состояние соединения</div>
+        <div class="connection-label">${home.connection}</div>
         <div class="connection-title ${connected ? "connected" : ""}">${statusTitle(state.status)}</div>
-        <button class="power-button ${connected ? "connected" : ""} ${transitional ? "transitioning" : ""}" id="power-button" aria-label="${disconnectAction ? "Отключить VPN" : transitional ? statusTitle(state.status) : "Подключить VPN"}" aria-busy="${transitional}" ${state.status === "disconnecting" || (state.busy && !disconnectAction) ? "disabled" : ""}>${icon("power")}</button>
+        <button class="power-button ${connected ? "connected" : ""} ${transitional ? "transitioning" : ""}" id="power-button" aria-label="${disconnectAction ? home.disconnect : transitional ? statusTitle(state.status) : home.connect}" aria-busy="${transitional}" ${state.status === "disconnecting" || (state.busy && !disconnectAction) ? "disabled" : ""}>${icon("power")}</button>
         <label class="home-server-picker">
           <span class="home-server-flag" aria-hidden="true">${countryFlagSvg(server?.countryCode ?? null)}</span>
-          <select id="home-server-select" aria-label="Сервер быстрого подключения" ${state.servers.length && !state.busy ? "" : "disabled"}>
-            ${state.hotSwitch?.phase === "uncertain" ? `<option value="" selected disabled>Маршрут не подтверждён</option>` : ""}
-            ${state.servers.length ? `<option value="auto" ${state.settings.automaticServer && state.hotSwitch?.phase !== "uncertain" ? "selected" : ""}>${escapeHtml(state.settings.automaticServer && automaticServerName() ? `Автоматически · ${automaticServerName()}` : "Автовыбор")}</option>${state.servers.some((server) => server.id === EXTERNAL_AUTO_ID) ? `<option value="${EXTERNAL_AUTO_ID}" ${manualServerId() === EXTERNAL_AUTO_ID ? "selected" : ""}>Безлимитные серверы · Автовыбор</option>` : ""}${groupByCountry(state.servers.filter((server) => server.id !== EXTERNAL_AUTO_ID)).map(serverOptions).join("")}` : `<option>Сервер не выбран</option>`}
+          <select id="home-server-select" aria-label="${home.quickServer}" ${state.servers.length && !state.busy ? "" : "disabled"}>
+            ${state.hotSwitch?.phase === "uncertain" ? `<option value="" selected disabled>${windowsCopy.routeNotConfirmed}</option>` : ""}
+            ${state.servers.length ? `<option value="auto" ${state.settings.automaticServer && state.hotSwitch?.phase !== "uncertain" ? "selected" : ""}>${escapeHtml(state.settings.automaticServer && automaticServerName() ? `${home.automatic} · ${automaticServerName()}` : home.auto)}</option>${state.servers.some((server) => server.id === EXTERNAL_AUTO_ID) ? `<option value="${EXTERNAL_AUTO_ID}" ${manualServerId() === EXTERNAL_AUTO_ID ? "selected" : ""}>${home.unlimitedAuto}</option>` : ""}${groupByCountry(state.servers.filter((server) => server.id !== EXTERNAL_AUTO_ID), copy.servers.numbered).map(serverOptions).join("")}` : `<option>${home.noServer}</option>`}
           </select>
         </label>
-        <div class="connection-detail">${escapeHtml(state.hotSwitch?.phase === "uncertain" ? "VPN работает, но текущий маршрут не подтверждён." : state.statusDetail ?? "Нажмите кнопку, чтобы включить защиту")}</div>
-        ${state.pauseUntil ? `<p class="connection-detail">VPN на паузе до ${escapeHtml(new Intl.DateTimeFormat("ru", { hour: "2-digit", minute: "2-digit" }).format(state.pauseUntil))}</p>` : ""}
-        ${state.status === "error" ? `<button class="button compact" id="home-diagnosis-button">Почему не работает?</button>` : ""}
+        <div class="connection-detail">${escapeHtml(state.hotSwitch?.phase === "uncertain" ? windowsCopy.routeIndeterminateDetail : state.statusDetail ?? home.connectHint)}</div>
+        ${state.pauseUntil ? `<p class="connection-detail">${home.paused} ${escapeHtml(localTime.format(state.pauseUntil))}</p>` : ""}
+        ${state.status === "error" ? `<button class="button compact" id="home-diagnosis-button">${home.diagnose}</button>` : ""}
         ${externalPoolProgress()}
         ${renderHotSwitchNotice()}
       </section>
       <div class="side-stack">
-        <section class="compact-card card"><h2 class="card-title">Текущая сессия</h2><div class="card-caption">Счётчики рассчитываются локально</div><div class="metric-grid"><div class="metric"><div class="metric-label">Время</div><div class="metric-value" data-session-duration>${formatDuration(sessionSeconds())}</div></div><div class="metric"><div class="metric-label">Режим</div><div class="metric-value">${routingTitle(state.settings.routingMode)}</div></div></div></section>
-        <section class="compact-card card"><h2 class="card-title">Защита соединения</h2><div class="card-caption">Автовосстановление туннеля и защищённый DNS</div><div class="metric-grid"><div class="metric"><div class="metric-label">Переподключение</div><div class="metric-value">${state.settings.autoReconnect ? "Вкл." : "Выкл."}</div></div><div class="metric"><div class="metric-label">DNS</div><div class="metric-value">${state.settings.useDoh ? "Шифруется" : "Обычный"}</div></div></div></section>
+        <section class="compact-card card"><h2 class="card-title">${home.session}</h2><div class="card-caption">${home.localCounters}</div><div class="metric-grid"><div class="metric"><div class="metric-label">${home.duration}</div><div class="metric-value" data-session-duration>${formatDuration(sessionSeconds())}</div></div><div class="metric"><div class="metric-label">${home.mode}</div><div class="metric-value">${routingTitle(state.settings.routingMode)}</div></div></div></section>
+        <section class="compact-card card"><h2 class="card-title">${home.protection}</h2><div class="card-caption">${home.protectionHint}</div><div class="metric-grid"><div class="metric"><div class="metric-label">${home.reconnect}</div><div class="metric-value">${state.settings.autoReconnect ? home.on : home.off}</div></div><div class="metric"><div class="metric-label">DNS</div><div class="metric-value">${state.settings.useDoh ? home.encrypted : home.ordinary}</div></div></div></section>
       </div>
     </div>`;
 }
 
 function externalPoolCard(): string {
   if (!state?.servers.some((server) => server.id === EXTERNAL_AUTO_ID)) return "";
-  return `<div class="server-card ${manualServerId() === EXTERNAL_AUTO_ID ? "selected" : ""}" data-server-filter="безлимитные серверы автовыбор" data-server-favorite="false"><button class="server-select" data-server-id="${EXTERNAL_AUTO_ID}" aria-label="Выбрать безлимитные серверы"><span class="server-flag auto-flag" aria-hidden="true">${icon("servers")}</span><span class="server-copy"><span class="server-name">Безлимитные серверы</span><span class="server-meta">Автовыбор с проверкой интернета · список сохранён</span></span><span class="radio"></span></button></div>`;
+  const messages = copy.servers;
+  const filter = `${messages.unlimited} ${copy.home.auto} безлимитные серверы автовыбор`.toLocaleLowerCase(desktopLocale);
+  return `<div class="server-card ${manualServerId() === EXTERNAL_AUTO_ID ? "selected" : ""}" data-server-filter="${escapeAttribute(filter)}" data-server-favorite="false"><button class="server-select" data-server-id="${EXTERNAL_AUTO_ID}" aria-label="${messages.selectUnlimited}"><span class="server-flag auto-flag" aria-hidden="true">${icon("servers")}</span><span class="server-copy"><span class="server-name">${messages.unlimited}</span><span class="server-meta">${messages.unlimitedHint}</span></span><span class="radio"></span></button></div>`;
 }
 
 function externalPoolProgress(): string {
   const progress = state?.externalPoolProgress;
   if (!progress) return "";
-  return `<div class="external-check" role="status" aria-live="polite"><div class="external-check-orbit" aria-hidden="true"><span></span><span></span><span></span></div><strong>Ищем рабочий маршрут</strong><p>Проверяем передачу данных через серверы. Это может занять несколько минут.</p><progress max="${progress.total}" value="${progress.checked}" aria-label="Проверено серверов"></progress><small>Проверено ${progress.checked} из ${progress.total} · нажмите кнопку питания для отмены</small></div>`;
+  const home = copy.home;
+  return `<div class="external-check" role="status" aria-live="polite"><div class="external-check-orbit" aria-hidden="true"><span></span><span></span><span></span></div><strong>${home.routeSearch}</strong><p>${home.routeSearchHint}</p><progress max="${progress.total}" value="${progress.checked}" aria-label="${home.checkedServers}"></progress><small>${home.routeSearchCount(progress.checked, progress.total)}</small></div>`;
 }
 
 function renderServers(): string {
   if (!state) return "";
+  const messages = copy.servers;
   return `
-    <header class="page-header"><div><h1>VPN-серверы</h1><div class="subtitle">Выберите точку подключения Levik VPN</div></div><div class="toolbar"><button class="button icon-button ${favoritesOnly ? "active" : ""}" id="favorites-filter-button" aria-label="Показать избранные" aria-pressed="${favoritesOnly}">${icon("star")}</button><button class="button icon-button" id="ping-button" aria-label="Измерить задержку">${icon("pulse")}</button><button class="button icon-button" id="refresh-button" aria-label="Обновить профиль">${icon("refresh")}</button></div></header>
-    ${state.status === "connected" ? `<p class="server-switch-explainer">HotSwitch сохраняет открытые соединения. Переходы с пометкой «с переподключением» перезапускают VPN.</p>` : ""}
+    <header class="page-header"><div><h1>${messages.title}</h1><div class="subtitle">${messages.subtitle}</div></div><div class="toolbar"><button class="button icon-button ${favoritesOnly ? "active" : ""}" id="favorites-filter-button" aria-label="${messages.favorites}" aria-pressed="${favoritesOnly}">${icon("star")}</button><button class="button icon-button" id="ping-button" aria-label="${messages.ping}">${icon("pulse")}</button><button class="button icon-button" id="refresh-button" aria-label="${messages.refresh}">${icon("refresh")}</button></div></header>
+    ${state.status === "connected" ? `<p class="server-switch-explainer">${windowsCopy.hotSwitchHint}</p>` : ""}
     ${renderHotSwitchNotice()}
-    <label class="server-search"><span>${icon("search")}</span><input id="server-search-input" type="search" aria-label="Поиск по серверу или стране" aria-keyshortcuts="/" placeholder="Поиск по серверу или стране" autocomplete="off" value="${escapeAttribute(serverSearchQuery)}" /></label>
-    ${state.servers.length ? `<div class="server-list">${autoCard()}${externalPoolCard()}${groupByCountry(state.servers.filter((server) => server.id !== EXTERNAL_AUTO_ID)).map(countryCard).join("")}</div><div class="empty card-flat server-empty" hidden>Серверы не найдены</div>` : `<div class="empty card-flat">Для выбранной подписки нет совместимых серверов</div>`}`;
+    <label class="server-search"><span>${icon("search")}</span><input id="server-search-input" type="search" aria-label="${messages.searchHint}" aria-keyshortcuts="/" placeholder="${messages.searchHint}" autocomplete="off" value="${escapeAttribute(serverSearchQuery)}" /></label>
+    ${state.servers.length ? `<div class="server-list">${autoCard()}${externalPoolCard()}${groupByCountry(state.servers.filter((server) => server.id !== EXTERNAL_AUTO_ID), copy.servers.numbered).map(countryCard).join("")}</div><div class="empty card-flat server-empty" hidden>${messages.noResults}</div>` : `<div class="empty card-flat">${messages.empty}</div>`}`;
 }
 
 function renderHotSwitchNotice(): string {
@@ -585,19 +606,16 @@ function renderHotSwitchNotice(): string {
   if (!change) return "";
   const preparing = change.phase === "preparing";
   const warning = change.phase === "failed" || change.phase === "uncertain";
-  const title = preparing ? "HotSwitch: проверяем новый сервер" : change.phase === "applied" ? "Сервер переключён"
-    : change.phase === "uncertain" ? "Маршрут не подтверждён" : "Смена сервера не выполнена";
-  return `<div class="hot-switch-notice ${warning ? "warning" : ""}" role="status" aria-live="polite" aria-busy="${preparing}"><strong>${escapeHtml(title)}</strong><span>${escapeHtml(change.message)}</span>${preparing ? "" : `<button class="button secondary" id="hot-switch-reconnect" title="Закрыть текущие соединения и заново подключить выбранный сервер">Переподключить всё</button>`}</div>`;
+  const title = preparing ? windowsCopy.hotSwitchPreparing : change.phase === "applied" ? windowsCopy.hotSwitchApplied
+    : change.phase === "uncertain" ? windowsCopy.routeNotConfirmed : windowsCopy.hotSwitchFailed;
+  return `<div class="hot-switch-notice ${warning ? "warning" : ""}" role="status" aria-live="polite" aria-busy="${preparing}"><strong>${escapeHtml(title)}</strong><span>${escapeHtml(change.message)}</span>${preparing ? "" : `<button class="button secondary" id="hot-switch-reconnect" title="${windowsCopy.reconnectHint}">${windowsCopy.reconnectAll}</button>`}</div>`;
 }
-
-const maintenanceTime = new Intl.DateTimeFormat("ru-RU", { hour: "2-digit", minute: "2-digit" });
 
 /** Node load from the website: free below 0.4, busy below 0.75, crowded above. */
 function serverLoadLabel(load: number | undefined): { level: "free" | "busy" | "full"; text: string } | null {
   if (load === undefined) return null;
-  if (load < 0.4) return { level: "free", text: "свободен" };
-  if (load < 0.75) return { level: "busy", text: "средняя нагрузка" };
-  return { level: "full", text: "загружен" };
+  const level = load < 0.4 ? "free" : load < 0.75 ? "busy" : "full";
+  return { level, text: copy.servers.load[level] };
 }
 
 /** The server picked by hand; null while Smart Auto chooses. */
@@ -608,7 +626,7 @@ function manualServerId(): string | null {
 /** «Германия · Франкфурт» for the server Smart Auto is on now. */
 function automaticServerName(): string | null {
   if (!state?.selectedServerId || state.hotSwitch?.phase === "uncertain") return null;
-  for (const country of groupByCountry(state.servers.filter((server) => server.id !== EXTERNAL_AUTO_ID))) {
+  for (const country of groupByCountry(state.servers.filter((server) => server.id !== EXTERNAL_AUTO_ID), copy.servers.numbered)) {
     const node = country.nodes.find((item) => item.variants.some((variant) => variant.id === state?.selectedServerId));
     if (node) return country.nodes.length > 1 ? `${countryTitle(country)} · ${node.label}` : countryTitle(country);
   }
@@ -621,8 +639,10 @@ function autoCard(): string {
   const automatic = state.settings.automaticServer;
   const current = automatic ? automaticServerName() : null;
   const latency = current && state.selectedServerId ? ` · ${latencyLabel(state.serverLatencies[state.selectedServerId])}` : "";
-  const meta = current ? `Сейчас: ${escapeHtml(current)}${escapeHtml(latency)}` : "Быстрый и свободный сервер, который работает в вашей сети";
-  return `<div class="server-card auto-card ${automatic ? "selected" : ""}" data-server-filter="автоматически авто smart auto" data-server-favorite="false"><button class="server-select" id="auto-server-button" aria-pressed="${automatic}" aria-label="Автоматически: Levik выбирает лучший сервер"><span class="server-flag auto-flag" aria-hidden="true">${icon("servers")}</span><span class="server-copy"><span class="server-name">Автоматически</span><span class="server-meta">${meta}</span></span><span class="radio"></span></button></div>`;
+  const messages = copy.servers;
+  const meta = current ? `${messages.current} ${escapeHtml(current)}${escapeHtml(latency)}` : messages.autoHint;
+  const filter = `${messages.automatic} автоматически авто smart auto`.toLocaleLowerCase(desktopLocale);
+  return `<div class="server-card auto-card ${automatic ? "selected" : ""}" data-server-filter="${escapeAttribute(filter)}" data-server-favorite="false"><button class="server-select" id="auto-server-button" aria-pressed="${automatic}" aria-label="${messages.selectAuto}"><span class="server-flag auto-flag" aria-hidden="true">${icon("servers")}</span><span class="server-copy"><span class="server-name">${messages.automatic}</span><span class="server-meta">${meta}</span></span><span class="radio"></span></button></div>`;
 }
 
 /** Quick-connect choices: one per server, «Германия · Франкфурт» when the country has several. */
@@ -631,7 +651,7 @@ function serverOptions(country: CountryGroup): string {
   return country.nodes.map((node) => {
     const variant = activeVariant(node, state?.selectedServerId ?? null);
     const name = country.nodes.length > 1 ? `${title} · ${node.label}` : title;
-    const hint = serverSwitchLabel(state, variant.id);
+    const hint = serverSwitchLabel(state, variant.id, desktopLocale);
     return `<option value="${escapeAttribute(variant.id)}" ${variant.id === manualServerId() ? "selected" : ""}>${escapeHtml(hint ? `${name} · ${hint}` : name)}</option>`;
   }).join("");
 }
@@ -639,6 +659,7 @@ function serverOptions(country: CountryGroup): string {
 /** docs/app-platform.md "Server list": a country with several servers opens into them. */
 function countryCard(country: CountryGroup): string {
   if (country.nodes.length === 1) return serverCard(country.nodes[0]!, country);
+  const messages = copy.servers;
   const selectedId = state?.selectedServerId ?? null;
   const code = country.countryCode;
   const title = countryTitle(country);
@@ -650,14 +671,14 @@ function countryCard(country: CountryGroup): string {
     .filter((value): value is number => typeof value === "number");
   const latency = selectedNode
     ? latencyLabel(state?.serverLatencies[activeVariant(selectedNode, selectedId).id])
-    : latencies.length ? `от ${Math.min(...latencies)} мс` : "не измерен";
-  const hint = countrySwitchLabel(state, country.nodes.flatMap((node) => node.variants.map((variant) => variant.id)));
-  const summary = [`${country.nodes.length} ${serverCountWord(country.nodes.length)}`, selectedNode?.label, latency, hint].filter(Boolean).join(" · ");
-  const filter = [title, code, ...country.nodes.flatMap((node) => [node.label, ...node.variants.map((variant) => `${variant.name} ${serverProtocolShortLabel(variant)}`)])]
-    .join(" ").toLocaleLowerCase("ru");
+    : latencies.length ? messages.minimumLatency(Math.min(...latencies)) : messages.unmeasured;
+  const hint = countrySwitchLabel(state, country.nodes.flatMap((node) => node.variants.map((variant) => variant.id)), desktopLocale);
+  const summary = [messages.count(country.nodes.length), selectedNode?.label, latency, hint].filter(Boolean).join(" · ");
+  const filter = [title, countryName(code), code, ...country.nodes.flatMap((node) => [node.label, ...node.variants.map((variant) => `${variant.name} ${serverProtocolShortLabel(variant)}`)])]
+    .join(" ").toLocaleLowerCase(desktopLocale);
   const listId = `country-servers-${code}`;
-  const action = selectedNode ? `${title}, выбран: ${selectedNode.label}` : `Выбрать лучший сервер: ${title}`;
-  return `<div class="server-card country-card ${selectedNode ? "selected" : ""} ${expanded ? "expanded" : ""}" data-server-filter="${escapeAttribute(filter)}" data-server-favorite="${favorite}"><button class="server-select" data-country-code="${escapeAttribute(code)}" aria-label="${escapeAttribute(action)}"><span class="server-flag" aria-hidden="true">${countryFlagSvg(code)}</span><span class="server-copy"><span class="server-name">${escapeHtml(title)}${favorite ? `<span class="country-favorite" aria-hidden="true">${icon("star")}</span>` : ""}</span><span class="server-meta">${escapeHtml(summary)}</span></span><span class="radio"></span></button><button class="country-toggle" data-country-toggle="${escapeAttribute(code)}" aria-expanded="${expanded}" aria-controls="${escapeAttribute(listId)}" aria-label="${escapeAttribute(`Серверы: ${title}`)}">${icon("chevron")}</button><div class="country-servers" id="${escapeAttribute(listId)}" role="group" aria-label="${escapeAttribute(`Серверы: ${title}`)}" ${expanded ? "" : "hidden"}>${country.nodes.map((node) => countryNodeRow(node, title)).join("")}</div></div>`;
+  const action = selectedNode ? messages.selected(title, selectedNode.label) : messages.selectBest(title);
+  return `<div class="server-card country-card ${selectedNode ? "selected" : ""} ${expanded ? "expanded" : ""}" data-server-filter="${escapeAttribute(filter)}" data-server-favorite="${favorite}"><button class="server-select" data-country-code="${escapeAttribute(code)}" aria-label="${escapeAttribute(action)}"><span class="server-flag" aria-hidden="true">${countryFlagSvg(code)}</span><span class="server-copy"><span class="server-name">${escapeHtml(title)}${favorite ? `<span class="country-favorite" aria-hidden="true">${icon("star")}</span>` : ""}</span><span class="server-meta">${escapeHtml(summary)}</span></span><span class="radio"></span></button><button class="country-toggle" data-country-toggle="${escapeAttribute(code)}" aria-expanded="${expanded}" aria-controls="${escapeAttribute(listId)}" aria-label="${escapeAttribute(messages.inCountry(title))}">${icon("chevron")}</button><div class="country-servers" id="${escapeAttribute(listId)}" role="group" aria-label="${escapeAttribute(messages.inCountry(title))}" ${expanded ? "" : "hidden"}>${country.nodes.map((node) => countryNodeRow(node, title)).join("")}</div></div>`;
 }
 
 /** A country with one server, or an entry that is never grouped: one card as before. */
@@ -668,8 +689,8 @@ function serverCard(node: CountryServer, country: CountryGroup): string {
   const title = countryTitle(country);
   const maintenance = maintenanceLabel(node);
   const place = country.countryCode ? (node.labelled ? `${node.label} · ` : "") : `${countryLabel(server.countryCode)} · `;
-  const filter = `${title} ${node.label} ${node.variants.map((variant) => `${variant.name} ${serverProtocolShortLabel(variant)}`).join(" ")} ${countryLabel(server.countryCode)} ${server.countryCode}`.toLocaleLowerCase("ru");
-  return `<div class="server-card ${selected ? "selected" : ""}" data-server-filter="${escapeAttribute(filter)}" data-server-favorite="${favorite}"><button class="server-select" data-server-id="${escapeAttribute(server.id)}" aria-label="Выбрать ${escapeAttribute(title)}${maintenance ? `, ${escapeAttribute(maintenance.toLocaleLowerCase("ru"))}` : ""}"><span class="server-flag" aria-hidden="true">${countryFlagSvg(server.countryCode)}</span><span class="server-copy"><span class="server-name">${escapeHtml(title)}</span><span class="server-meta">${escapeHtml(place)}${serverStatus(server, maintenance)}</span>${maintenance ? `<span class="server-maintenance">${escapeHtml(maintenance)}</span>` : ""}</span><span class="radio"></span></button>${favoriteButton(node, server)}${protocolSwitch(node, server, title)}</div>`;
+  const filter = `${title} ${node.label} ${node.variants.map((variant) => `${variant.name} ${serverProtocolShortLabel(variant)}`).join(" ")} ${countryLabel(server.countryCode)} ${countryName(server.countryCode) ?? ""}`.toLocaleLowerCase(desktopLocale);
+  return `<div class="server-card ${selected ? "selected" : ""}" data-server-filter="${escapeAttribute(filter)}" data-server-favorite="${favorite}"><button class="server-select" data-server-id="${escapeAttribute(server.id)}" aria-label="${copy.servers.choose} ${escapeAttribute(title)}${maintenance ? `, ${escapeAttribute(maintenance.toLocaleLowerCase(desktopLocale))}` : ""}"><span class="server-flag" aria-hidden="true">${countryFlagSvg(server.countryCode)}</span><span class="server-copy"><span class="server-name">${escapeHtml(title)}</span><span class="server-meta">${escapeHtml(place)}${serverStatus(server, maintenance)}</span>${maintenance ? `<span class="server-maintenance">${escapeHtml(maintenance)}</span>` : ""}</span><span class="radio"></span></button>${favoriteButton(node, server)}${protocolSwitch(node, server, title)}</div>`;
 }
 
 /** One server inside an opened country. */
@@ -678,23 +699,23 @@ function countryNodeRow(node: CountryServer, countryTitle: string): string {
   const selected = node.variants.some((variant) => variant.id === manualServerId());
   const maintenance = maintenanceLabel(node);
   const name = `${countryTitle}, ${node.label}`;
-  return `<div class="country-node ${selected ? "selected" : ""}"><button class="server-select" data-server-id="${escapeAttribute(server.id)}" aria-label="Выбрать ${escapeAttribute(name)}${maintenance ? `, ${escapeAttribute(maintenance.toLocaleLowerCase("ru"))}` : ""}"><span class="server-copy"><span class="server-name">${escapeHtml(node.label)}</span><span class="server-meta">${serverStatus(server, maintenance)}</span>${maintenance ? `<span class="server-maintenance">${escapeHtml(maintenance)}</span>` : ""}</span><span class="radio"></span></button>${favoriteButton(node, server)}${protocolSwitch(node, server, name)}</div>`;
+  return `<div class="country-node ${selected ? "selected" : ""}"><button class="server-select" data-server-id="${escapeAttribute(server.id)}" aria-label="${copy.servers.choose} ${escapeAttribute(name)}${maintenance ? `, ${escapeAttribute(maintenance.toLocaleLowerCase(desktopLocale))}` : ""}"><span class="server-copy"><span class="server-name">${escapeHtml(node.label)}</span><span class="server-meta">${serverStatus(server, maintenance)}</span>${maintenance ? `<span class="server-maintenance">${escapeHtml(maintenance)}</span>` : ""}</span><span class="radio"></span></button>${favoriteButton(node, server)}${protocolSwitch(node, server, name)}</div>`;
 }
 
 /** Protocol, latency and load; HTML. */
 function serverStatus(server: TunnelServer, maintenance: string): string {
   const load = serverLoadLabel(state?.serverLoad[server.id]);
-  const hint = serverSwitchLabel(state, server.id);
+  const hint = serverSwitchLabel(state, server.id, desktopLocale);
   return `${escapeHtml(serverProtocol(server))} · ${latencyLabel(state?.serverLatencies[server.id])}${load && !maintenance ? ` · <span class="server-load ${load.level}">${load.text}</span>` : ""}${hint ? ` · <span class="server-switch-label">${escapeHtml(hint)}</span>` : ""}`;
 }
 
 function latencyLabel(latency: number | null | undefined): string {
-  return latency === undefined ? "не измерен" : latency === null ? "нет ответа" : `${latency} мс`;
+  return latency === undefined ? copy.servers.unmeasured : latency === null ? copy.servers.noResponse : copy.servers.latency(latency);
 }
 
 function maintenanceLabel(node: CountryServer): string {
   const end = node.variants.map((variant) => state?.serverMaintenance[variant.id]).find((value) => value !== undefined);
-  return end === undefined ? "" : `Обслуживание до ${maintenanceTime.format(end)}`;
+  return end === undefined ? "" : copy.servers.maintenance(localTime.format(end));
 }
 
 function isFavoriteNode(node: CountryServer): boolean {
@@ -703,56 +724,49 @@ function isFavoriteNode(node: CountryServer): boolean {
 
 function favoriteButton(node: CountryServer, server: TunnelServer): string {
   const favorite = isFavoriteNode(node);
-  return `<button class="favorite-button ${favorite ? "active" : ""}" data-favorite-server-id="${escapeAttribute(server.id)}" data-favorite-group-ids="${escapeAttribute(node.variants.map((variant) => variant.id).join(","))}" aria-label="${favorite ? "Удалить из избранного" : "Добавить в избранное"}" aria-pressed="${favorite}">${icon("star")}</button>`;
+  return `<button class="favorite-button ${favorite ? "active" : ""}" data-favorite-server-id="${escapeAttribute(server.id)}" data-favorite-group-ids="${escapeAttribute(node.variants.map((variant) => variant.id).join(","))}" aria-label="${favorite ? copy.servers.removeFavorite : copy.servers.addFavorite}" aria-pressed="${favorite}">${icon("star")}</button>`;
 }
 
 function protocolSwitch(node: CountryServer, server: TunnelServer, title: string): string {
   if (node.variants.length < 2) return "";
-  return `<div class="protocol-switch" role="radiogroup" aria-label="Протокол: ${escapeAttribute(title)}">${node.variants.map((variant) => {
+  return `<div class="protocol-switch" role="radiogroup" aria-label="${copy.servers.protocol} ${escapeAttribute(title)}">${node.variants.map((variant) => {
     const active = variant.id === server.id;
-    const hint = serverSwitchLabel(state, variant.id);
+    const hint = serverSwitchLabel(state, variant.id, desktopLocale);
     return `<button class="protocol-option ${active ? "active" : ""}" role="radio" aria-checked="${active}" data-server-id="${escapeAttribute(variant.id)}" aria-label="${escapeAttribute(`${serverProtocolShortLabel(variant)}${hint ? `, ${hint}` : ""}`)}">${escapeHtml(serverProtocolShortLabel(variant))}${hint ? `<span class="protocol-switch-caption">${escapeHtml(hint)}</span>` : ""}</button>`;
   }).join("")}</div>`;
 }
 
-/** A country is named in Russian; an entry that is never grouped keeps its own name. */
+/** Country labels follow the UI locale. Subscription remarks keep their original names. */
 function countryTitle(country: CountryGroup): string {
-  return (country.countryCode ? countryName(country.countryCode) : null) ?? country.nodes[0]!.label;
-}
-
-function serverCountWord(count: number): string {
-  const tens = count % 100;
-  const ones = count % 10;
-  if (tens >= 11 && tens <= 14) return "серверов";
-  if (ones === 1) return "сервер";
-  return ones >= 2 && ones <= 4 ? "сервера" : "серверов";
+  return (country.countryCode ? countryName(country.countryCode, desktopLocale) : null) ?? country.nodes[0]!.label;
 }
 
 function renderStats(): string {
   if (!state) return "";
+  const stats = copy.stats;
   return `
-    <header class="page-header"><div><h1>Статистика соединения</h1><div class="subtitle">Локальные показатели текущего сеанса</div></div></header>
+    <header class="page-header"><div><h1>${stats.title}</h1><div class="subtitle">${stats.subtitle}</div></div></header>
     <div class="stats-grid">
-      ${statCard("clock", formatDuration(sessionSeconds()), "Длительность", true)}
-      ${statCard("download", formatBytes(state.downloadBytes), "Загружено", false, "data-download-bytes")}
-      ${statCard("upload", formatBytes(state.uploadBytes), "Отправлено", false, "data-upload-bytes")}
+      ${statCard("clock", formatDuration(sessionSeconds()), stats.duration, true)}
+      ${statCard("download", formatBytes(state.downloadBytes), stats.received, false, "data-download-bytes")}
+      ${statCard("upload", formatBytes(state.uploadBytes), stats.sent, false, "data-upload-bytes")}
     </div>
-    ${trafficStatsMarkup()}
-    <section class="logs card"><h2 class="card-title">Журнал диагностики</h2><div class="card-caption">Секреты и содержимое трафика не записываются</div><div class="log-view">${escapeHtml(state.logs.join("\n") || "Событий пока нет")}</div></section>`;
+    ${trafficStatsMarkup(desktopLocale)}
+    <section class="logs card"><h2 class="card-title">${stats.diagnostics}</h2><div class="card-caption">${stats.privacy}</div><div class="log-view">${escapeHtml(state.logs.join("\n") || stats.empty)}</div></section>`;
 }
 
 function renderProfile(): string {
   if (!state) return "";
   const accountSection = state.account
     ? `<section class="section card">
-        <div class="account-row"><div class="avatar">${icon("profile")}</div><div><div class="account-name">${escapeHtml(state.account.userLabel)}</div><div class="account-state">Аккаунт синхронизирован</div></div></div>
-        <div class="subscription-list">${state.account.subscriptions.map(subscriptionCard).join("") || `<div class="empty">Нет активных подписок</div>`}</div>
+        <div class="account-row"><div class="avatar">${icon("profile")}</div><div><div class="account-name">${escapeHtml(state.account.userLabel)}</div><div class="account-state">${copy.profile.accountSynced}</div></div></div>
+        <div class="subscription-list">${state.account.subscriptions.map(subscriptionCard).join("") || `<div class="empty">${copy.profile.noSubs}</div>`}</div>
       </section>`
     : `<section class="section card">
-        <div class="account-row"><div class="avatar">${icon("profile")}</div><div><div class="account-name">Levik Account</div><div class="card-caption">Локальная сессия доступна. Данные аккаунта синхронизируются после восстановления сети.</div></div></div>
+        <div class="account-row"><div class="avatar">${icon("profile")}</div><div><div class="account-name">Levik Account</div><div class="card-caption">${copy.profile.offline}</div></div></div>
       </section>`;
   return `
-    <header class="page-header"><div><h1>Профиль и настройки</h1><div class="subtitle">Levik Account и параметры Windows-клиента</div></div><div class="toolbar"><button class="button" id="cabinet-button">${icon("external")} Личный кабинет</button><button class="button" id="support-button">${icon("support")} Поддержка</button><button class="button danger" id="logout-button">${icon("logout")} Выйти</button></div></header>
+    <header class="page-header"><div><h1>${copy.profile.title}</h1><div class="subtitle">${windowsCopy.profileSubtitle}</div></div><div class="toolbar"><button class="button" id="cabinet-button">${icon("external")} ${copy.profile.cabinet}</button><button class="button" id="support-button">${icon("support")} ${copy.profile.support}</button><button class="button danger" id="logout-button">${icon("logout")} ${copy.profile.signOut}</button></div></header>
     <div class="profile-grid">
       ${accountSection}
       ${renderRemoteDevices()}
@@ -761,29 +775,29 @@ function renderProfile(): string {
       ${renderServiceRoutes()}
       ${renderHomeRoad()}
       ${pairingUi.renderConnectDevice()}
-      <section class="section card"><h2 class="card-title">Настройки</h2><div class="settings-list">
-        ${selectSetting("Маршрутизация", "Как направлять системный трафик", "routing-mode", state.settings.routingMode, [["global","Весь трафик"],["bypassRu","Обход ресурсов РФ"],["blockedOnly","Только заблокированное"]])}
-        ${switchSetting("Автовосстановление", "Перезапускать туннель после сбоя", "autoReconnect", state.settings.autoReconnect)}
-        ${switchSetting("Автоподключение", "Подключаться при запуске Levik VPN", "autoConnectOnLaunch", state.settings.autoConnectOnLaunch)}
-        ${switchSetting("Kill Switch", "Не выпускать трафик мимо активного туннеля", "killSwitch", state.settings.killSwitch)}
-        ${switchSetting("Обновления при выходе", "Скачивать в фоне и устанавливать при выходе из приложения", "autoInstallUpdates", state.settings.autoInstallUpdates ?? false)}
+      <section class="section card"><h2 class="card-title">${copy.settings.title}</h2><div class="settings-list">
+        ${selectSetting(copy.settings.routing, copy.settings.routingHelp, "routing-mode", state.settings.routingMode, [["global",copy.settings.routeAll],["bypassRu",copy.settings.routeOutside],["blockedOnly",copy.settings.routeSelected]])}
+        ${switchSetting(copy.settings.reconnect, copy.settings.reconnectHelp, "autoReconnect", state.settings.autoReconnect)}
+        ${switchSetting(copy.settings.autoConnect, copy.settings.autoConnectHelp, "autoConnectOnLaunch", state.settings.autoConnectOnLaunch)}
+        ${switchSetting("Kill Switch", copy.settings.killSwitchHelp, "killSwitch", state.settings.killSwitch)}
+        ${switchSetting(copy.settings.autoUpdate, copy.settings.autoUpdateHelp, "autoInstallUpdates", state.settings.autoInstallUpdates ?? false)}
         <details class="advanced-settings" id="advanced-settings" ${advancedSettingsOpen ? "open" : ""}>
-          <summary>Расширенные настройки сети</summary>
-        ${switchSetting("DNS over HTTPS", "Шифровать DNS-запросы", "useDoh", state.settings.useDoh)}
-        <label class="setting-row" for="dns-server"><span><span class="setting-name">DNS-сервер</span><span class="setting-help">${state.settings.useDoh ? "Для своего сервера нужен HTTPS на /dns-query" : "IPv4-адрес DNS-сервера"}</span></span><input id="dns-server" class="dns-server-input" value="${escapeAttribute(state.settings.dnsServer)}" list="dns-presets" inputmode="decimal" maxlength="15"></label>
+          <summary>${copy.settings.advanced}</summary>
+        ${switchSetting("DNS over HTTPS", copy.settings.dohHelp, "useDoh", state.settings.useDoh)}
+        <label class="setting-row" for="dns-server"><span><span class="setting-name">${copy.settings.dns}</span><span class="setting-help">${state.settings.useDoh ? copy.settings.dohServerHelp : copy.settings.dnsServerHelp}</span></span><input id="dns-server" class="dns-server-input" value="${escapeAttribute(state.settings.dnsServer)}" list="dns-presets" inputmode="decimal" maxlength="15"></label>
         <datalist id="dns-presets"><option value="1.1.1.1">Cloudflare</option><option value="8.8.8.8">Google</option><option value="94.140.14.14">AdGuard</option><option value="9.9.9.9">Quad9</option></datalist>
-        ${switchSetting("Защита от DNS-утечек", "Отключать Windows SMHNR во время работы VPN", "preventDnsLeaks", state.settings.preventDnsLeaks)}
-        ${switchSetting("Anti-DPI", "Фрагментировать TLS ClientHello для обхода фильтрации", "antiDpiEnabled", state.settings.antiDpiEnabled)}
+        ${switchSetting(copy.settings.preventDnsLeaks, windowsCopy.dnsLeakHelp, "preventDnsLeaks", state.settings.preventDnsLeaks)}
+        ${switchSetting("Anti-DPI", copy.settings.antiDpiHelp, "antiDpiEnabled", state.settings.antiDpiEnabled)}
         </details>
-        ${selectSetting("Раздельное туннелирование", "Маршрутизация по процессам Windows", "split-tunnel-mode", state.settings.splitTunnelMode, [["off","Выключено"],["bypass","Исключить выбранные"],["only","Только выбранные"]])}
-        ${state.settings.splitTunnelMode !== "off" ? `<div class="setting-row"><div><div class="setting-name">Приложения</div><div class="setting-help">${state.settings.splitTunnelProcesses.length ? `Выбрано: ${resolveProcessCompanions(state.settings.splitTunnelProcesses).length}` : "Выберите процессы из запущенных приложений"}</div></div><button class="button compact" id="process-picker-button">${icon("process")} Выбрать</button></div>` : ""}
-        ${switchSetting("Запуск с Windows", "Открывать Levik VPN после входа", "launchAtLogin", state.settings.launchAtLogin)}
-        ${switchSetting("Закрытие в трей", "Кнопка закрытия скрывает приложение", "closeToTray", state.settings.closeToTray)}
-        ${switchSetting("Синхронизация настроек", syncHelp(), "syncSettings", state.settings.syncSettings)}
-        ${switchSetting("Показывать статус «в сети»", "На странице устройств и в других ваших приложениях: открыт ли Levik VPN и включён ли VPN. Без IP-адресов и истории", "sharePresence", state.settings.sharePresence)}
-        ${switchSetting("Засыпать дома", "Когда домашнюю сеть защищает роутер Levik Home с включённым VPN, Levik VPN отключается и подключается снова, как только вы уходите", "sleepAtHome", state.settings.sleepAtHome)}
-        ${switchSetting("Статистика качества подключения", "Анонимно сообщать об обрывах и ошибках подключения. Без IP-адресов, сайтов и данных аккаунта", "connectionTelemetry", state.settings.connectionTelemetry)}
-        ${selectSetting("Оформление", "Единый стиль Levik VPN", "theme", state.settings.theme, [["system","Системная"],["dark","Тёмная"],["light","Светлая"],["amoled","AMOLED"]])}
+        ${selectSetting(copy.settings.splitTunnel, windowsCopy.splitTunnelHelp, "split-tunnel-mode", state.settings.splitTunnelMode, [["off",copy.settings.splitOff],["bypass",copy.settings.splitBypass],["only",copy.settings.splitOnly]])}
+        ${state.settings.splitTunnelMode !== "off" ? `<div class="setting-row"><div><div class="setting-name">${copy.settings.apps}</div><div class="setting-help">${state.settings.splitTunnelProcesses.length ? `${copy.settings.selected} ${resolveProcessCompanions(state.settings.splitTunnelProcesses).length}` : copy.settings.chooseAppsHint}</div></div><button class="button compact" id="process-picker-button">${icon("process")} ${copy.settings.choose}</button></div>` : ""}
+        ${switchSetting(windowsCopy.startAtLogin, windowsCopy.startAtLoginHelp, "launchAtLogin", state.settings.launchAtLogin)}
+        ${switchSetting(copy.settings.closeToTray, copy.settings.closeToTrayHelp, "closeToTray", state.settings.closeToTray)}
+        ${switchSetting(copy.settings.sync, syncHelp(), "syncSettings", state.settings.syncSettings)}
+        ${switchSetting(copy.settings.presence, copy.settings.presenceHelp, "sharePresence", state.settings.sharePresence)}
+        ${switchSetting(copy.settings.sleepAtHome, copy.settings.sleepAtHomeHelp, "sleepAtHome", state.settings.sleepAtHome)}
+        ${switchSetting(copy.settings.telemetry, copy.settings.telemetryHelp, "connectionTelemetry", state.settings.connectionTelemetry)}
+        ${selectSetting(copy.settings.theme, copy.settings.themeHelp, "theme", state.settings.theme, [["system",copy.settings.themeSystem],["dark",copy.settings.themeDark],["light",copy.settings.themeLight],["amoled","AMOLED"]])}
         ${updateSetting()}
       </div></section>
     </div>`;
@@ -792,16 +806,16 @@ function renderProfile(): string {
 const TELEMETRY_DETAILS_URL = "https://leviknet.org/legal/privacy#connection-telemetry";
 
 function syncHelp(): string {
-  const base = "Маршрутизация, Kill Switch, DoH и Anti-DPI общие для ваших приложений Levik VPN";
+  const base = copy.settings.syncHelp;
   const syncedAt = state?.settings.syncSettings ? state.settingsSyncedAt : null;
-  return syncedAt ? `${base}. Синхронизировано в ${new Date(syncedAt).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" })}` : base;
+  return syncedAt ? `${base}. ${copy.settings.syncedAt} ${localTime.format(syncedAt)}` : base;
 }
 
 function renderAnnouncements(): string {
   if (!state?.announcements.length) return "";
   return state.announcements.map((item) => `<section class="announcement card ${item.level}" role="${item.level === "critical" ? "alert" : "status"}" aria-labelledby="announcement-${escapeAttribute(item.id)}">
     <div class="announcement-copy"><h2 class="card-title" id="announcement-${escapeAttribute(item.id)}">${escapeHtml(item.title)}</h2><p class="card-caption">${escapeHtml(item.body)}</p></div>
-    <div class="announcement-actions">${item.linkUrl ? `<button class="button compact" data-announcement-link="${escapeAttribute(item.linkUrl)}">${icon("external")} Подробнее</button>` : ""}<button class="button icon-button" data-dismiss-announcement="${escapeAttribute(item.id)}" aria-label="Скрыть сообщение">${icon("close")}</button></div>
+    <div class="announcement-actions">${item.linkUrl ? `<button class="button compact" data-announcement-link="${escapeAttribute(item.linkUrl)}">${icon("external")} ${copy.notice.details}</button>` : ""}<button class="button icon-button" data-dismiss-announcement="${escapeAttribute(item.id)}" aria-label="${copy.notice.dismiss}">${icon("close")}</button></div>
   </section>`).join("");
 }
 
@@ -820,11 +834,11 @@ function renderUpdateNews(): string {
   if (!news || updateNewsDismissed) return "";
   return `<section class="card announcement" aria-labelledby="update-news-title">
     <div class="announcement-copy">
-      <h2 class="card-title" id="update-news-title">Что нового в версии ${escapeHtml(news.version)}</h2>
+      <h2 class="card-title" id="update-news-title">${copy.update.news} ${escapeHtml(news.version)}</h2>
       ${news.title ? `<p class="card-caption"><strong>${escapeHtml(news.title)}</strong></p>` : ""}
       ${news.notes ? `<p class="card-caption">${escapeHtml(news.notes)}</p>` : ""}
     </div>
-    <button class="button icon-button" id="dismiss-update-news" aria-label="Закрыть новости обновления">${icon("close")}</button>
+    <button class="button icon-button" id="dismiss-update-news" aria-label="${copy.update.closeNews}">${icon("close")}</button>
   </section>`;
 }
 
@@ -833,27 +847,27 @@ function renderUpdateNotice(): string {
   if (!update?.version || !["available", "downloading", "downloaded", "installing"].includes(update.status)) return "";
   if (update.status === "available" && !update.required && dismissedUpdateVersion() === update.version) return "";
   const busy = update.status === "downloading" || update.status === "installing";
-  const label = update.status === "downloaded" ? "Установить и перезапустить"
-    : update.status === "downloading" ? `Загрузка ${update.progress ?? 0}%`
-    : update.status === "installing" ? "Установка…" : "Скачать";
+  const label = update.status === "downloaded" ? copy.update.install
+    : update.status === "downloading" ? `${copy.update.downloading} ${update.progress ?? 0}%`
+    : update.status === "installing" ? copy.update.installing : copy.update.download;
   const caption = update.status === "downloaded"
-    ? "Обновление загружено. VPN отключится на время установки и приложение перезапустится."
-    : update.releaseNotes ?? `Сейчас установлена версия ${state?.appVersion ?? ""}. В новой версии исправления и улучшения подключения.`;
+    ? windowsCopy.updateDownloaded
+    : update.releaseNotes ?? windowsCopy.updateHint(state?.appVersion ?? "");
   return `<section class="announcement card" role="status" aria-labelledby="update-notice-title">
-    <div class="announcement-copy"><h2 class="card-title" id="update-notice-title">${escapeHtml(update.required ? `Требуется обновление до ${update.version}` : update.releaseTitle ?? `Доступна новая версия ${update.version}`)}</h2><p class="card-caption">${escapeHtml(caption)}</p></div>
-    <div class="announcement-actions"><button class="button primary compact" id="update-notice-button" ${busy ? "disabled aria-busy=\"true\"" : ""}>${icon(update.status === "downloaded" ? "install" : "update")} ${label}</button>${update.status === "available" && !update.required ? `<button class="button icon-button" id="update-notice-dismiss" aria-label="Скрыть до следующей версии">${icon("close")}</button>` : ""}</div>
+    <div class="announcement-copy"><h2 class="card-title" id="update-notice-title">${escapeHtml(update.required ? `${copy.update.required} ${update.version}` : update.releaseTitle ?? `${windowsCopy.updateAvailable} ${update.version}`)}</h2><p class="card-caption">${escapeHtml(caption)}</p></div>
+    <div class="announcement-actions"><button class="button primary compact" id="update-notice-button" ${busy ? "disabled aria-busy=\"true\"" : ""}>${icon(update.status === "downloaded" ? "install" : "update")} ${label}</button>${update.status === "available" && !update.required ? `<button class="button icon-button" id="update-notice-dismiss" aria-label="${windowsCopy.updateDismiss}">${icon("close")}</button>` : ""}</div>
   </section>`;
 }
 
 function renderElevationNotice(): string {
   if (state?.networkService === "ready") return "";
   if (state?.networkService === "unavailable") return `<section class="announcement card warning" role="alert">
-    <div class="announcement-copy"><h2 class="card-title">Служба Levik VPN недоступна</h2><p class="card-caption">Повторите установку приложения для всех пользователей Windows.</p></div>
+    <div class="announcement-copy"><h2 class="card-title">${windowsCopy.networkServiceUnavailable}</h2><p class="card-caption">${windowsCopy.networkServiceRepair}</p></div>
   </section>`;
   if (state?.elevated !== false) return "";
   return `<section class="announcement card warning" role="alert" aria-labelledby="elevation-title">
-    <div class="announcement-copy"><h2 class="card-title" id="elevation-title">Нужны права администратора</h2><p class="card-caption">Levik VPN запущен без прав администратора, поэтому не сможет создать VPN-туннель, включить Kill Switch и защиту от утечек DNS.</p></div>
-    <div class="announcement-actions"><button class="button primary compact" id="relaunch-admin-button" ${relaunchingAsAdmin ? "disabled aria-busy=\"true\"" : ""}>${icon("shield")} ${relaunchingAsAdmin ? "Ожидаем подтверждения…" : "Перезапустить от имени администратора"}</button></div>
+    <div class="announcement-copy"><h2 class="card-title" id="elevation-title">${windowsCopy.adminTitle}</h2><p class="card-caption">${windowsCopy.adminDetail}</p></div>
+    <div class="announcement-actions"><button class="button primary compact" id="relaunch-admin-button" ${relaunchingAsAdmin ? "disabled aria-busy=\"true\"" : ""}>${icon("shield")} ${relaunchingAsAdmin ? windowsCopy.adminWaiting : windowsCopy.adminRelaunch}</button></div>
   </section>`;
 }
 
@@ -865,13 +879,13 @@ function renderConflicts(): string {
   const busy = conflicts.checking || conflicts.closing;
   return `<section class="announcement card ${blocking ? "critical" : "warning"} conflicts" role="alert" aria-labelledby="conflicts-title" aria-busy="${busy}">
     <div class="announcement-copy">
-      <h2 class="card-title" id="conflicts-title">${blocking ? "Туннелю мешают другие приложения" : "Другие VPN могут помешать подключению"}</h2>
-      <p class="card-caption">${closable ? "Закройте их, чтобы Levik VPN смог создать туннель." : "Levik VPN не может закрыть их сам."}</p>
+      <h2 class="card-title" id="conflicts-title">${blocking ? windowsCopy.conflictBlocking : windowsCopy.conflictWarning}</h2>
+      <p class="card-caption">${closable ? windowsCopy.conflictCloseHint : windowsCopy.conflictManual}</p>
       <ul class="conflict-list">${conflicts.items.map((item) => `<li class="conflict-item"><span class="conflict-name">${escapeHtml(item.name)}${item.processName ? ` <span class="conflict-process">${escapeHtml(item.processName)}</span>` : ""}</span><span class="conflict-detail">${escapeHtml(item.detail)}</span></li>`).join("")}</ul>
     </div>
     <div class="announcement-actions">
-      ${closable ? `<button class="button primary compact" id="close-conflicts-button" ${busy ? "disabled" : ""}>${conflicts.closing ? "Закрываем…" : "Закрыть мешающие приложения"}</button>` : ""}
-      <button class="button compact" id="check-conflicts-button" ${busy ? "disabled" : ""}>${icon("refresh")} ${conflicts.checking && !conflicts.closing ? "Проверяем…" : "Проверить снова"}</button>
+      ${closable ? `<button class="button primary compact" id="close-conflicts-button" ${busy ? "disabled" : ""}>${conflicts.closing ? windowsCopy.conflictClosing : windowsCopy.conflictClose}</button>` : ""}
+      <button class="button compact" id="check-conflicts-button" ${busy ? "disabled" : ""}>${icon("refresh")} ${conflicts.checking && !conflicts.closing ? windowsCopy.conflictChecking : windowsCopy.conflictRecheck}</button>
     </div>
   </section>`;
 }
@@ -879,9 +893,9 @@ function renderConflicts(): string {
 function renderTelemetryNotice(): string {
   if (!state || state.settings.telemetryNoticeShown) return "";
   return `<section class="telemetry-notice card" aria-labelledby="telemetry-notice-title">
-    <div><h2 class="card-title" id="telemetry-notice-title">Помогите сделать подключение стабильнее</h2>
-    <p class="card-caption">Levik VPN может анонимно сообщать, когда подключение не удалось или оборвалось: сервер, протокол, код ошибки и оператор сети. IP-адреса, посещённые сайты и данные аккаунта не отправляются. Изменить решение можно в настройках профиля.</p></div>
-    <div class="telemetry-notice-actions"><button class="button compact" id="telemetry-details-button">${icon("external")} Подробнее</button><button class="button compact" id="telemetry-decline-button">Не отправлять</button><button class="button compact primary" id="telemetry-accept-button">Хорошо</button></div>
+    <div><h2 class="card-title" id="telemetry-notice-title">${copy.notice.telemetryTitle}</h2>
+    <p class="card-caption">${copy.notice.telemetryDescription}</p></div>
+    <div class="telemetry-notice-actions"><button class="button compact" id="telemetry-details-button">${icon("external")} ${copy.notice.details}</button><button class="button compact" id="telemetry-decline-button">${copy.notice.telemetryDecline}</button><button class="button compact primary" id="telemetry-accept-button">${copy.notice.telemetryAccept}</button></div>
   </section>`;
 }
 
@@ -889,13 +903,13 @@ function subscriptionCard(subscription: NonNullable<AppSnapshot["account"]>["sub
   const selected = state?.selectedSubscriptionId === subscription.uuid;
   const limit = subscription.traffic.limitBytes;
   const percent = limit > 0 ? Math.min(100, Math.round(subscription.traffic.usedBytes / limit * 100)) : 0;
-  return `<div class="subscription-wrap"><button class="subscription ${selected ? "selected" : ""}" data-subscription-id="${escapeAttribute(subscription.uuid)}"><span class="subscription-head"><span class="subscription-title">${escapeHtml(subscription.title)}</span><span class="badge">${escapeHtml(subscription.status)}</span></span><span class="progress" role="progressbar" aria-label="Использовано трафика" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${percent}"><span class="progress-fill ${subscription.traffic.usedBytes > 0 ? "has-usage" : ""}" data-progress="${percent}"></span></span><span class="subscription-meta"><span>${formatBytes(subscription.traffic.usedBytes)} из ${limit > 0 ? formatBytes(limit) : "∞"}</span><span>${subscription.devices.used}/${subscription.devices.limit} устройств</span></span></button><div class="subscription-actions"><button class="button compact" data-devices-subscription-id="${escapeAttribute(subscription.uuid)}">${icon("devices")} Устройства</button>${subscription.shield.supported ? `<button class="button compact" data-shield-subscription-id="${escapeAttribute(subscription.uuid)}" data-shield-enabled="${subscription.shield.enabled}">${icon("shield")} Shield: ${subscription.shield.enabled ? "вкл." : "выкл."}</button>` : ""}${subscription.actions.renew ? `<button class="button compact" data-renew-subscription-id="${escapeAttribute(subscription.uuid)}">${icon("renew")} Продлить</button>` : ""}</div></div>`;
+  return `<div class="subscription-wrap"><button class="subscription ${selected ? "selected" : ""}" data-subscription-id="${escapeAttribute(subscription.uuid)}"><span class="subscription-head"><span class="subscription-title">${escapeHtml(subscription.title)}</span><span class="badge">${escapeHtml(subscription.status)}</span></span><span class="progress" role="progressbar" aria-label="${copy.profile.usedTraffic}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${percent}"><span class="progress-fill ${subscription.traffic.usedBytes > 0 ? "has-usage" : ""}" data-progress="${percent}"></span></span><span class="subscription-meta"><span>${formatBytes(subscription.traffic.usedBytes)} ${copy.profile.of} ${limit > 0 ? formatBytes(limit) : "∞"}</span><span>${subscription.devices.used}/${subscription.devices.limit} ${copy.profile.devicesCount}</span></span></button><div class="subscription-actions"><button class="button compact" data-devices-subscription-id="${escapeAttribute(subscription.uuid)}">${icon("devices")} ${copy.profile.devices}</button>${subscription.shield.supported ? `<button class="button compact" data-shield-subscription-id="${escapeAttribute(subscription.uuid)}" data-shield-enabled="${subscription.shield.enabled}">${icon("shield")} Shield: ${subscription.shield.enabled ? copy.profile.shieldOn : copy.profile.shieldOff}</button>` : ""}${subscription.actions.renew ? `<button class="button compact" data-renew-subscription-id="${escapeAttribute(subscription.uuid)}">${icon("renew")} ${copy.profile.renew}</button>` : ""}</div></div>`;
 }
 
 // Guest mode lives in Profile; the login screen keeps its own entry for people without a subscription.
 function renderGuestEntry(): string {
   if (!state) return "";
-  return `<section class="section card" aria-labelledby="guest-entry-title"><div class="section-head"><div><h2 class="card-title" id="guest-entry-title">Интернет от телефона</h2><div class="card-caption">Подключитесь к раздаче Android-телефона с Levik VPN по приглашению владельца. Своя подписка не нужна.</div></div><button class="button" id="guest-open">Открыть</button></div></section>`;
+  return `<section class="section card" aria-labelledby="guest-entry-title"><div class="section-head"><div><h2 class="card-title" id="guest-entry-title">${copy.profile.guest}</h2><div class="card-caption">${copy.profile.guestHint}</div></div><button class="button" id="guest-open">${copy.profile.open}</button></div></section>`;
 }
 
 function renderRemoteDevices(): string {
@@ -903,11 +917,11 @@ function renderRemoteDevices(): string {
   const remote = state.remote;
   const others = remote.devices.filter((device) => !device.current);
   const list = remote.loadedAt === null
-    ? `<div class="empty">${remoteLoading ? `<span class="spinner"></span> Загружаем устройства…` : "Не удалось загрузить устройства"}</div>`
+    ? `<div class="empty">${remoteLoading ? `<span class="spinner"></span> ${features.device.loading}` : features.remote.error}</div>`
     : others.length
       ? `<div class="device-list remote-devices">${others.map(remoteDeviceRow).join("")}</div>`
-      : `<div class="empty">Других устройств с Levik VPN пока нет</div>`;
-  return `<section class="section card" aria-labelledby="remote-devices-title"><div class="section-head"><div><h2 class="card-title" id="remote-devices-title">Мои устройства</h2><div class="card-caption">Пульт помогает другому вашему устройству: подключить VPN, выбрать сервер или собрать диагностику.</div></div><button class="button icon-button" id="remote-refresh-button" aria-label="Обновить список устройств" ${remoteLoading ? "disabled" : ""}>${icon("refresh")}</button></div>${list}</section>`;
+      : `<div class="empty">${features.device.empty}</div>`;
+  return `<section class="section card" aria-labelledby="remote-devices-title"><div class="section-head"><div><h2 class="card-title" id="remote-devices-title">${features.remote.title}</h2><div class="card-caption">${features.remote.description}</div></div><button class="button icon-button" id="remote-refresh-button" aria-label="${features.remote.refresh}" ${remoteLoading ? "disabled" : ""}>${icon("refresh")}</button></div>${list}</section>`;
 }
 
 // LevikDrop, docs/levik-drop.md: the profile section; the corner card and the drop zone are in dropUi.ts.
@@ -917,17 +931,17 @@ function renderDrop(): string {
   if (!state?.account || !drop?.available) return "";
   const devices = drop.devices.length
     ? `<div class="device-list drop-devices">${drop.devices.map(dropDeviceRow).join("")}</div>`
-    : `<div class="empty">${drop.loadedAt === null ? `<span class="spinner"></span> Загружаем устройства…` : "Других устройств с Levik VPN пока нет"}</div>`;
+    : `<div class="empty">${drop.loadedAt === null ? `<span class="spinner"></span> ${features.device.loading}` : features.device.empty}</div>`;
   const quota = drop.quota
-    ? `Сегодня через сервер: ${formatDropBytes(drop.quota.usedBytes)} из ${formatDropBytes(drop.quota.limitBytes)}. По локальной сети — без лимита.`
+    ? features.drop.quota(formatDropBytes(drop.quota.usedBytes, desktopLocale), formatDropBytes(drop.quota.limitBytes, desktopLocale))
     : "";
   const transfers = drop.transfers.slice(0, 12);
-  return `<section class="section card" aria-labelledby="drop-title"><div class="section-head"><div><h2 class="card-title" id="drop-title">Передача файлов</h2><div class="card-caption">Между вашими устройствами: шифруется на устройстве и нигде не хранится. По локальной сети — без лимитов LevikDrop. Через сервер — до ${drop.limits.maxFiles} файлов и ${formatDropBytes(drop.limits.maxBytes)} за раз — выберите устройство или перетащите файлы в окно Levik VPN.</div></div><button class="button icon-button" id="drop-refresh-button" aria-label="Обновить передачу файлов">${icon("refresh")}</button></div>
+  return `<section class="section card" aria-labelledby="drop-title"><div class="section-head"><div><h2 class="card-title" id="drop-title">${features.drop.title}</h2><div class="card-caption">${features.drop.intro(drop.limits.maxFiles, formatDropBytes(drop.limits.maxBytes, desktopLocale))}</div></div><button class="button icon-button" id="drop-refresh-button" aria-label="${features.drop.refresh}">${icon("refresh")}</button></div>
     ${devices}
-    <div class="settings-list"><div class="setting-row"><div><div class="setting-name">Папка для полученных файлов</div><div class="setting-help drop-folder">${escapeHtml(drop.folder)}</div></div><button class="button compact" id="drop-folder-button">${icon("browse")} Изменить</button></div></div>
+    <div class="settings-list"><div class="setting-row"><div><div class="setting-name">${features.drop.folder}</div><div class="setting-help drop-folder">${escapeHtml(drop.folder)}</div></div><button class="button compact" id="drop-folder-button">${icon("browse")} ${features.drop.change}</button></div></div>
     ${quota ? `<p class="card-caption">${escapeHtml(quota)}</p>` : ""}
     ${drop.error ? `<p class="card-caption drop-error" role="status">${escapeHtml(drop.error)}</p>` : ""}
-    ${transfers.length ? `<h3 class="drop-subtitle">Передачи за 7 дней</h3><div class="drop-transfers">${transfers.map(dropTransferRow).join("")}</div>` : ""}
+    ${transfers.length ? `<h3 class="drop-subtitle">${features.drop.history}</h3><div class="drop-transfers">${transfers.map(dropTransferRow).join("")}</div>` : ""}
   </section>`;
 }
 
@@ -935,31 +949,31 @@ function dropDeviceRow(device: DropDevice): string {
   const busy = false; // Relay concurrency is checked after route discovery.
   const disabled = !device.ready || busy || dropSendingTo !== null;
   const online = device.ready && device.supported;
-  return `<div class="device-row drop-device"><span class="process-icon">${icon("devices")}<span class="drop-presence ${online ? "online" : ""}" aria-hidden="true"></span></span><span class="process-copy"><span class="process-name">${escapeHtml(device.name)}</span><span class="process-path">${REMOTE_PLATFORM_LABELS[device.platform]} · <span class="presence ${device.ready ? "online" : ""}">${escapeHtml(dropDeviceStatus(device, busy))}</span></span></span><button class="button compact" data-drop-send="${escapeAttribute(device.deviceId)}" aria-label="Отправить файлы на ${escapeAttribute(device.name)}" ${disabled ? "disabled" : ""}>${dropSendingTo === device.deviceId ? `<span class="spinner"></span>` : icon("upload")} Отправить файлы</button></div>`;
+  return `<div class="device-row drop-device"><span class="process-icon">${icon("devices")}<span class="drop-presence ${online ? "online" : ""}" aria-hidden="true"></span></span><span class="process-copy"><span class="process-name">${escapeHtml(device.name)}</span><span class="process-path">${REMOTE_PLATFORM_LABELS[device.platform]} · <span class="presence ${device.ready ? "online" : ""}">${escapeHtml(dropDeviceStatus(device, busy, desktopLocale))}</span></span></span><button class="button compact" data-drop-send="${escapeAttribute(device.deviceId)}" aria-label="${features.drop.sendTo} ${escapeAttribute(device.name)}" ${disabled ? "disabled" : ""}>${dropSendingTo === device.deviceId ? `<span class="spinner"></span>` : icon("upload")} ${features.drop.send}</button></div>`;
 }
 
 function dropTransferRow(transfer: DropTransfer): string {
   const open = isOpenDropState(transfer.state);
   const busy = dropBusy.has(transfer.id);
-  const title = transfer.role === "sender" ? `На «${transfer.peerName}»` : `С «${transfer.peerName}»`;
+  const title = transfer.role === "sender" ? features.drop.to(transfer.peerName) : features.drop.from(transfer.peerName);
   const verification = open && transfer.verificationCode && !transfer.prompt
-    ? `<div class="drop-code" aria-label="Код сверки ${escapeAttribute(transfer.verificationCode)}">${escapeHtml(transfer.verificationCode)}</div><p class="card-caption">Если на другом устройстве просят сверить код, сравните его с этим.</p>` : "";
+    ? `<div class="drop-code" aria-label="${features.drop.verificationCode} ${escapeAttribute(transfer.verificationCode)}">${escapeHtml(transfer.verificationCode)}</div><p class="card-caption">${features.drop.verificationHint}</p>` : "";
   const buttons: string[] = [];
-  if (transfer.prompt) buttons.push(`<button class="button compact primary" data-drop-prompt="${escapeAttribute(transfer.id)}">${transfer.prompt.kind === "offer" ? "Принять или отклонить" : "Сверить код"}</button>`);
-  if (transfer.state === "active") buttons.push(dropControlButton(transfer, "pause", "Пауза", busy));
+  if (transfer.prompt) buttons.push(`<button class="button compact primary" data-drop-prompt="${escapeAttribute(transfer.id)}">${transfer.prompt.kind === "offer" ? features.drop.acceptOrDecline : features.drop.verify}</button>`);
+  if (transfer.state === "active") buttons.push(dropControlButton(transfer, "pause", features.drop.pause, busy));
   if (transfer.state === "paused") {
-    buttons.push(dropControlButton(transfer, "resume", transfer.route === "lan" ? "Повторить по локальной сети" : transfer.reason === "lan" ? "Повторить проверку" : "Продолжить", busy));
-    if (transfer.route && transfer.route !== "relay" && transfer.totalBytes <= 2 * 1024 ** 3 && transfer.fileCount <= 20) buttons.push(dropControlButton(transfer, "relay", "Продолжить через сервер", busy));
+    buttons.push(dropControlButton(transfer, "resume", transfer.route === "lan" ? features.drop.retryLAN : transfer.reason === "lan" ? features.drop.retryCheck : features.drop.resume, busy));
+    if (transfer.route && transfer.route !== "relay" && transfer.totalBytes <= 2 * 1024 ** 3 && transfer.fileCount <= 20) buttons.push(dropControlButton(transfer, "relay", features.drop.relay, busy));
   }
-  if (open) buttons.push(dropControlButton(transfer, "cancel", "Отменить", busy));
-  if (transfer.saved) buttons.push(`<button class="button compact" data-drop-show="${escapeAttribute(transfer.id)}">${icon("browse")} Показать в папке</button>`);
+  if (open) buttons.push(dropControlButton(transfer, "cancel", features.drop.cancel, busy));
+  if (transfer.saved) buttons.push(`<button class="button compact" data-drop-show="${escapeAttribute(transfer.id)}">${icon("browse")} ${features.drop.showFiles}</button>`);
   const progress = open || transfer.state === "done"
-    ? `<span class="progress" role="progressbar" aria-label="Передано" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${dropPercent(transfer)}"><span class="progress-fill" data-drop-progress="${escapeAttribute(transfer.id)}" data-progress="${dropPercent(transfer)}"></span></span><span class="process-path" data-drop-amount="${escapeAttribute(transfer.id)}">${escapeHtml(dropAmountText(transfer))}</span>`
+    ? `<span class="progress" role="progressbar" aria-label="${features.drop.progress}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${dropPercent(transfer)}"><span class="progress-fill" data-drop-progress="${escapeAttribute(transfer.id)}" data-progress="${dropPercent(transfer)}"></span></span><span class="process-path" data-drop-amount="${escapeAttribute(transfer.id)}">${escapeHtml(dropAmountText(transfer, desktopLocale))}</span>`
     : "";
   const tone = transfer.state === "done" ? "is-done" : transfer.state === "failed" || transfer.state === "expired" ? "is-failed" : open ? `is-${transfer.state}` : "is-ended";
-  return `<div class="drop-transfer card-flat ${tone}"><div class="drop-transfer-head"><span class="process-icon">${icon(transfer.state === "done" ? "check" : transfer.role === "sender" ? "upload" : "download")}</span><span class="process-copy"><span class="process-name">${escapeHtml(title)}</span><span class="process-path">${escapeHtml(dropFilesText(transfer))}</span></span></div>
+  return `<div class="drop-transfer card-flat ${tone}"><div class="drop-transfer-head"><span class="process-icon">${icon(transfer.state === "done" ? "check" : transfer.role === "sender" ? "upload" : "download")}</span><span class="process-copy"><span class="process-name">${escapeHtml(title)}</span><span class="process-path">${escapeHtml(dropFilesText(transfer, desktopLocale))}</span></span></div>
     ${progress}
-    <p class="remote-status" aria-live="polite">${escapeHtml(dropStatusText(transfer))}</p>
+    <p class="remote-status" aria-live="polite">${escapeHtml(dropStatusText(transfer, desktopLocale))}</p>
     ${verification}
     ${buttons.length ? `<div class="subscription-actions">${buttons.join("")}</div>` : ""}</div>`;
 }
@@ -1034,48 +1048,48 @@ document.addEventListener("drop", (event) => event.preventDefault());
 
 function renderServiceRoutes(): string {
   if (!state) return "";
-  const labels = { applied: "Применено", pending: "Ожидает применения", unavailable: "Есть недоступные маршруты",
-    unsupported: "Этот способ подключения пока не поддерживается", suspended: "Не применяется в текущем способе подключения",
-    error: "Сохранены предыдущие рабочие маршруты" };
+  const labels = { applied: copy.rules.applied, pending: copy.rules.pending, unavailable: copy.rules.missing,
+    unsupported: copy.rules.unsupported, suspended: copy.rules.suspended,
+    error: copy.rules.error };
   const status = state.serviceRoutes;
-  const description = state.serviceRouteNotice ?? (status ? labels[status.state] : "Страны для сервисов, доменные маски и быстрые настройки. Применение подтверждается отдельно на каждом устройстве.");
+  const description = state.serviceRouteNotice ?? (status ? labels[status.state] : copy.rules.intro);
   const details = state.serviceRouteDetails ?? [];
-  return `<section class="section card" aria-labelledby="service-routes-title"><h2 class="card-title" id="service-routes-title">Мои правила</h2>
+  return `<section class="section card" aria-labelledby="service-routes-title"><h2 class="card-title" id="service-routes-title">${copy.rules.title}</h2>
     <p class="card-caption" role="status">${escapeHtml(description)}</p>
-    ${details.slice(0, 8).map((route) => `<div class="setting-row"><div><div class="setting-name">${escapeHtml(route.label)}</div><div class="setting-help">${escapeHtml(route.state === "blocked" || route.state === "unavailable" ? "Выход недоступен; приостановлен только этот маршрут" : `${route.state === "fallback" ? "Резерв: " : ""}${route.exitName}`)}</div></div></div>`).join("")}
-    ${details.length > 8 ? `<p class="card-caption">Ещё правил: ${details.length - 8}</p>` : ""}
-    <button class="button compact" id="service-routes-button">Настроить правила и устройства</button></section>`;
+    ${details.slice(0, 8).map((route) => `<div class="setting-row"><div><div class="setting-name">${escapeHtml(route.label)}</div><div class="setting-help">${escapeHtml(route.state === "blocked" || route.state === "unavailable" ? copy.rules.unavailable : `${route.state === "fallback" ? copy.rules.fallback : ""}${route.exitName}`)}</div></div></div>`).join("")}
+    ${details.length > 8 ? `<p class="card-caption">${copy.rules.more} ${details.length - 8}</p>` : ""}
+    <button class="button compact" id="service-routes-button">${copy.rules.configure}</button></section>`;
 }
 
 /** «Дорога домой», docs/app-platform.md "Home road": this computer as the home exit. */
 function renderHomeRoad(): string {
   const road = state?.homeRoad;
   if (!state || !road || (!road.available && !road.enabled)) return "";
-  const help = road.enabled ? homeRoadStatus(road) : "Ваши устройства и семья выходят в интернет через этот компьютер — как из дома. Трафик считается по тарифу того, кто подключается";
-  return `<section class="section card" aria-labelledby="home-road-title"><div class="section-head"><div><h2 class="card-title" id="home-road-title">Дорога домой</h2><div class="card-caption">Компьютер должен быть включён, а Levik VPN — запущен. Кого пускать и как, выбирается в кабинете.</div></div></div>
-    <div class="settings-list"><div class="setting-row"><div><div class="setting-name">Пускать ко мне домой</div><div class="setting-help">${escapeHtml(help)}</div></div><button class="switch ${road.enabled ? "on" : ""}" role="switch" aria-checked="${road.enabled}" id="home-road-switch" aria-label="Пускать ко мне домой" ${homeRoadSaving ? "disabled" : ""}></button></div>
-    ${road.enabled ? `<div class="setting-row"><div><div class="setting-name">Кто может подключаться</div><div class="setting-help">Ваши устройства, члены семьи и режим выхода</div></div><button class="button compact" id="home-road-cabinet-button">${icon("external")} Настроить</button></div>` : ""}</div></section>`;
+  const help = road.enabled ? homeRoadStatus(road) : copy.road.disabledHelp;
+  return `<section class="section card" aria-labelledby="home-road-title"><div class="section-head"><div><h2 class="card-title" id="home-road-title">${copy.road.title}</h2><div class="card-caption">${copy.road.intro}</div></div></div>
+    <div class="settings-list"><div class="setting-row"><div><div class="setting-name">${copy.road.share}</div><div class="setting-help">${escapeHtml(help)}</div></div><button class="switch ${road.enabled ? "on" : ""}" role="switch" aria-checked="${road.enabled}" id="home-road-switch" aria-label="${copy.road.share}" ${homeRoadSaving ? "disabled" : ""}></button></div>
+    ${road.enabled ? `<div class="setting-row"><div><div class="setting-name">${copy.road.access}</div><div class="setting-help">${copy.road.accessHelp}</div></div><button class="button compact" id="home-road-cabinet-button">${icon("external")} ${copy.road.configure}</button></div>` : ""}</div></section>`;
 }
 
 function homeRoadStatus(road: NonNullable<AppSnapshot["homeRoad"]>): string {
-  const way = [road.mode === "vpn" ? "через VPN этого компьютера" : "домашний интернет мимо VPN", road.lanAccess ? "с доступом к домашней сети" : ""].filter(Boolean).join(", ");
+  const way = [road.mode === "vpn" ? copy.road.vpn : copy.road.direct, road.lanAccess ? copy.road.lan : ""].filter(Boolean).join(", ");
   switch (road.status) {
-    case "online": return `Открыта: «${road.name ?? "этот компьютер"}», ${way}`;
-    case "starting": return "Запускается…";
-    case "offline": return "Нет связи с Levik, переподключаемся…";
-    case "error": return road.detail ?? "Выход не запустился";
-    case "off": return "Выключена";
+    case "online": return copy.road.online(road.name ?? copy.road.defaultName, way);
+    case "starting": return copy.road.starting;
+    case "offline": return copy.road.offline;
+    case "error": return road.detail ?? copy.road.error;
+    case "off": return copy.road.off;
   }
 }
 
 function remoteDeviceRow(device: RemoteDevice): string {
   const presence = device.online
-    ? `<span class="presence online">В сети${device.vpnConnected ? ` · VPN включён${device.country ? ` · ${escapeHtml(device.country)}` : ""}` : " · VPN выключен"}</span>`
-    : `<span class="presence">Не в сети</span>`;
-  const meta = [REMOTE_PLATFORM_LABELS[device.platform], device.appVersion ? `версия ${escapeHtml(device.appVersion)}` : ""].filter(Boolean).join(" · ");
+    ? `<span class="presence online">${features.remote.online}${device.vpnConnected ? ` · ${features.remote.vpnOn}${device.country ? ` · ${escapeHtml(device.country)}` : ""}` : " · " + features.remote.vpnOff}</span>`
+    : `<span class="presence">${features.remote.offline}</span>`;
+  const meta = [REMOTE_PLATFORM_LABELS[device.platform], device.appVersion ? `${features.remote.version} ${escapeHtml(device.appVersion)}` : ""].filter(Boolean).join(" · ");
   const action = device.remote
-    ? `<button class="button compact" data-remote-device-id="${escapeAttribute(device.deviceId)}" aria-label="Пульт: ${escapeAttribute(device.name)}">${icon("remote")} Пульт</button>`
-    : `<span class="remote-unavailable">Обновите приложение для пульта</span>`;
+    ? `<button class="button compact" data-remote-device-id="${escapeAttribute(device.deviceId)}" aria-label="${features.remote.control}: ${escapeAttribute(device.name)}">${icon("remote")} ${features.remote.control}</button>`
+    : `<span class="remote-unavailable">${features.remote.controlUnavailable}</span>`;
   return `<div class="device-row"><span class="process-icon">${icon("devices")}</span><span class="process-copy"><span class="process-name">${escapeHtml(device.name)}</span><span class="process-path">${meta} · ${presence}</span></span>${action}</div>`;
 }
 
@@ -1090,13 +1104,13 @@ function renderRemoteDialog(deviceId: string): string {
   const command = latestRemoteCommand(deviceId);
   const waiting = command !== undefined && !isFinalState(command.state);
   const note = command && state?.remote.notes[command.id];
-  const buttons = REMOTE_COMMANDS.map((id) => `<button class="button remote-command" data-remote-command="${id}" ${remoteSending !== null || waiting ? "disabled" : ""}>${icon(REMOTE_COMMAND_ICONS[id])} ${remoteSending === id ? "Отправляем…" : REMOTE_COMMAND_LABELS[id]}</button>`).join("");
-  const status = command ? `${escapeHtml(REMOTE_COMMAND_LABELS[command.command])}: ${escapeHtml(remoteStatusText(command, device))}` : escapeHtml(remoteIdleHint(device));
+  const buttons = REMOTE_COMMANDS.map((id) => `<button class="button remote-command" data-remote-command="${id}" ${remoteSending !== null || waiting ? "disabled" : ""}>${icon(REMOTE_COMMAND_ICONS[id])} ${remoteSending === id ? features.remote.sending : remoteCommandLabel(id, desktopLocale)}</button>`).join("");
+  const status = command ? `${escapeHtml(remoteCommandLabel(command.command, desktopLocale))}: ${escapeHtml(remoteStatusText(command, device, desktopLocale))}` : escapeHtml(remoteIdleHint(device, desktopLocale));
   return `<div class="dialog-backdrop" id="remote-dialog-backdrop"><section class="process-dialog remote-dialog card" role="dialog" aria-modal="true" aria-labelledby="remote-dialog-title" aria-describedby="remote-dialog-status">
-    <header class="dialog-header"><div><h2 id="remote-dialog-title">Пульт: ${escapeHtml(device.name)}</h2><p>${REMOTE_PLATFORM_LABELS[device.platform]} · ${device.online ? (device.vpnConnected ? "VPN включён" : "в сети, VPN выключен") : "не в сети"}</p></div><button class="button icon-button" id="close-remote-dialog" aria-label="Закрыть">${icon("close")}</button></header>
+    <header class="dialog-header"><div><h2 id="remote-dialog-title">${features.remote.control}: ${escapeHtml(device.name)}</h2><p>${REMOTE_PLATFORM_LABELS[device.platform]} · ${device.online ? (device.vpnConnected ? features.remote.vpnOn : features.remote.onlineVpnOff) : features.remote.offlineLower}</p></div><button class="button icon-button" id="close-remote-dialog" aria-label="${copy.settings.close}">${icon("close")}</button></header>
     <div class="remote-commands">${buttons}</div>
     <p class="remote-status" id="remote-dialog-status" aria-live="polite">${waiting ? `<span class="spinner"></span> ` : ""}${status}</p>
-    <footer class="dialog-actions"><span class="dialog-spacer"></span>${note ? `<button class="button primary" data-remote-note="${escapeAttribute(command.id)}">${icon("external")} Открыть диагностику</button>` : ""}<button class="button" id="close-remote-dialog-footer">Закрыть</button></footer>
+    <footer class="dialog-actions"><span class="dialog-spacer"></span>${note ? `<button class="button primary" data-remote-note="${escapeAttribute(command.id)}">${icon("external")} ${features.remote.diagnostics}</button>` : ""}<button class="button" id="close-remote-dialog-footer">${copy.settings.close}</button></footer>
   </section></div>`;
 }
 
@@ -1180,7 +1194,7 @@ function bindRemoteDialog(): void {
     const commandId = button.dataset.remoteNote;
     if (commandId) void run(async () => {
       await window.levik.openRemoteNote(commandId);
-      showToast("Ссылка на диагностику скопирована", "notice");
+      showToast(features.remote.linkCopied, "notice");
     });
   }));
   listen(document.getElementById("close-remote-dialog"), "click", closeRemoteDialog);
@@ -1196,8 +1210,8 @@ function updateSetting(): string {
   const canInstall = update.status === "downloaded";
   const canDownload = update.status === "available";
   const disabled = ["checking", "downloading", "installing"].includes(update.status);
-  const label = canInstall ? "Установить" : canDownload ? "Скачать" : update.status === "downloading" ? `${update.progress ?? 0}%` : update.status === "installing" ? "Установка…" : "Проверить";
-  return `<div class="setting-row"><div><div class="setting-name">Обновление приложения</div><div class="setting-help">${escapeHtml(update.message ?? `Текущая версия ${state.appVersion}`)}</div></div><button class="button compact" id="update-button" ${disabled ? "disabled" : ""}>${icon(canInstall ? "install" : "update")} ${label}</button></div>`;
+  const label = canInstall ? copy.settings.install : canDownload ? copy.update.download : update.status === "downloading" ? `${update.progress ?? 0}%` : update.status === "installing" ? copy.update.installing : copy.settings.check;
+  return `<div class="setting-row"><div><div class="setting-name">${copy.settings.updates}</div><div class="setting-help">${escapeHtml(update.message ?? `${copy.settings.currentVersion} ${state.appVersion}`)}</div></div><button class="button compact" id="update-button" ${disabled ? "disabled" : ""}>${icon(canInstall ? "install" : "update")} ${label}</button></div>`;
 }
 
 function renderProcessDialog(): string {
@@ -1206,10 +1220,10 @@ function renderProcessDialog(): string {
   const items = sortProcessList(mergeProcessList(processList, [...pendingProcesses]), [...pendingProcesses]);
   return `<div class="dialog-backdrop" id="process-dialog-backdrop">
     <section class="process-dialog card" role="dialog" aria-modal="true" aria-labelledby="process-dialog-title">
-      <header class="dialog-header"><div><h2 id="process-dialog-title">Приложения Windows</h2><p>Выберите процессы для правила раздельного туннелирования.</p></div><button class="button icon-button" id="close-process-dialog" aria-label="Закрыть">${icon("close")}</button></header>
-      <label class="process-search"><span>${icon("search")}</span><input id="process-search-input" type="search" placeholder="Поиск по названию или пути" autocomplete="off" value="${escapeAttribute(processSearchQuery)}" ${processDialogLoading ? "disabled" : ""} /></label>
-      ${processDialogLoading ? `<div class="dialog-loading"><span class="spinner"></span> Получаем список процессов…</div>` : items.length ? `<div class="process-list">${items.map((item) => `<button class="process-row ${selected.has(item.name.toLowerCase()) ? "selected" : ""}" data-process-name="${escapeAttribute(item.name)}" ${selected.has(item.name.toLowerCase()) && !explicit.has(item.name.toLowerCase()) ? "disabled" : ""} data-process-filter="${escapeAttribute(`${item.name} ${item.path ?? ""}`.toLocaleLowerCase("ru"))}" aria-pressed="${selected.has(item.name.toLowerCase())}"><span class="process-icon">${icon("process")}</span><span class="process-copy"><span class="process-name">${escapeHtml(item.name)}</span><span class="process-path">${escapeHtml(`${processStatusLabel(item)}${selected.has(item.name.toLowerCase()) && !explicit.has(item.name.toLowerCase()) ? " · Связан с выбранной игрой" : ""}`)}</span></span><span class="process-check">${selected.has(item.name.toLowerCase()) ? icon("check") : ""}</span></button>`).join("")}</div>` : `<div class="empty">Запущенные процессы не найдены</div>`}
-      <footer class="dialog-actions"><button class="button" id="browse-executable-button" ${processDialogLoading ? "disabled" : ""}>${icon("browse")} Обзор…</button><span class="dialog-spacer"></span><button class="button" id="cancel-process-dialog">Отмена</button><button class="button primary" id="save-process-dialog" ${processDialogLoading ? "disabled" : ""}>${icon("save")} Сохранить выбор</button></footer>
+      <header class="dialog-header"><div><h2 id="process-dialog-title">${windowsCopy.processTitle}</h2><p>${copy.settings.processHelp}</p></div><button class="button icon-button" id="close-process-dialog" aria-label="${copy.settings.close}">${icon("close")}</button></header>
+      <label class="process-search"><span>${icon("search")}</span><input id="process-search-input" aria-label="${copy.settings.processSearch}" type="search" placeholder="${copy.settings.processSearchHint}" autocomplete="off" value="${escapeAttribute(processSearchQuery)}" ${processDialogLoading ? "disabled" : ""} /></label>
+      ${processDialogLoading ? `<div class="dialog-loading"><span class="spinner"></span> ${copy.settings.processLoading}</div>` : items.length ? `<div class="process-list">${items.map((item) => `<button class="process-row ${selected.has(item.name.toLowerCase()) ? "selected" : ""}" data-process-name="${escapeAttribute(item.name)}" ${selected.has(item.name.toLowerCase()) && !explicit.has(item.name.toLowerCase()) ? "disabled" : ""} data-process-filter="${escapeAttribute(`${item.name} ${item.path ?? ""}`.toLocaleLowerCase("ru"))}" aria-pressed="${selected.has(item.name.toLowerCase())}"><span class="process-icon">${icon("process")}</span><span class="process-copy"><span class="process-name">${escapeHtml(item.name)}</span><span class="process-path">${escapeHtml(`${processStatusLabel(item, copy.settings.processStatus)}${selected.has(item.name.toLowerCase()) && !explicit.has(item.name.toLowerCase()) ? ` · ${copy.settings.processCompanion}` : ""}`)}</span></span><span class="process-check">${selected.has(item.name.toLowerCase()) ? icon("check") : ""}</span></button>`).join("")}</div>` : `<div class="empty">${copy.settings.emptyProcesses}</div>`}
+      <footer class="dialog-actions"><button class="button" id="browse-executable-button" ${processDialogLoading ? "disabled" : ""}>${icon("browse")} ${copy.settings.browse}</button><span class="dialog-spacer"></span><button class="button" id="cancel-process-dialog">${copy.login.cancel}</button><button class="button primary" id="save-process-dialog" ${processDialogLoading ? "disabled" : ""}>${icon("save")} ${copy.settings.save}</button></footer>
     </section>
   </div>`;
 }
@@ -1220,20 +1234,19 @@ function renderDevicesDialog(subscriptionId: string): string {
     devicesSubscriptionId = null;
     return "";
   }
-  return `<div class="dialog-backdrop" id="devices-dialog-backdrop"><section class="process-dialog card" role="dialog" aria-modal="true" aria-labelledby="devices-dialog-title"><header class="dialog-header"><div><h2 id="devices-dialog-title">Подключённые устройства</h2><p>Занято слотов: ${subscription.devices.used} из ${subscription.devices.limit}</p></div><button class="button icon-button" id="close-devices-dialog" aria-label="Закрыть">${icon("close")}</button></header><div class="device-list">${subscription.devices.items.length ? subscription.devices.items.map((device) => `<div class="device-row"><span class="process-icon">${icon("devices")}</span><span class="process-copy"><span class="process-name">${escapeHtml(device.label)}</span><span class="process-path">${escapeHtml(device.id)}</span></span>${subscription.actions.revokeDevice ? `<button class="button compact danger" data-revoke-device-id="${escapeAttribute(device.id)}" data-revoke-subscription-id="${escapeAttribute(subscription.uuid)}">${icon("unlink")} Отвязать</button>` : ""}</div>`).join("") : `<div class="empty">Активных устройств нет</div>`}</div><footer class="dialog-actions"><button class="button" id="close-devices-dialog-footer">Закрыть</button></footer></section></div>`;
+  return `<div class="dialog-backdrop" id="devices-dialog-backdrop"><section class="process-dialog card" role="dialog" aria-modal="true" aria-labelledby="devices-dialog-title"><header class="dialog-header"><div><h2 id="devices-dialog-title">${copy.profile.devicesTitle}</h2><p>${copy.profile.slotsUsed} ${subscription.devices.used} ${copy.profile.of} ${subscription.devices.limit}</p></div><button class="button icon-button" id="close-devices-dialog" aria-label="${copy.settings.close}">${icon("close")}</button></header><div class="device-list">${subscription.devices.items.length ? subscription.devices.items.map((device) => `<div class="device-row"><span class="process-icon">${icon("devices")}</span><span class="process-copy"><span class="process-name">${escapeHtml(device.label)}</span><span class="process-path">${escapeHtml(device.id)}</span></span>${subscription.actions.revokeDevice ? `<button class="button compact danger" data-revoke-device-id="${escapeAttribute(device.id)}" data-revoke-subscription-id="${escapeAttribute(subscription.uuid)}">${icon("unlink")} ${copy.profile.unlink}</button>` : ""}</div>`).join("") : `<div class="empty">${copy.profile.noDevices}</div>`}</div><footer class="dialog-actions"><button class="button" id="close-devices-dialog-footer">${copy.settings.close}</button></footer></section></div>`;
 }
 
 /** The number of a sign-in in progress and the ways to approve it. */
 function renderLoginMatch(): string {
   if (!authorizationMatch) return "";
-  const hint = approvalRequested
-    ? "Откройте Levik VPN на телефоне или другом компьютере: там уже ждёт запрос. Выберите это число."
-    : "Подтвердите вход в браузере, в Telegram или в Levik VPN на другом устройстве и выберите это число.";
+  const login = copy.login;
+  const hint = approvalRequested ? login.matchAppHint : login.matchHint;
   return `<div class="login-match" aria-live="polite">
-    <span class="login-match-label">Число для подтверждения</span>
-    <div class="login-match-number" aria-label="Число ${authorizationMatch}">${authorizationMatch}</div>
+    <span class="login-match-label">${login.matchLabel}</span>
+    <div class="login-match-number" aria-label="${login.numberLabel} ${authorizationMatch}">${authorizationMatch}</div>
     <p class="login-match-hint">${hint}</p>
-    ${authorizationTelegramUri ? `<button class="button compact login-secondary" id="telegram-login-button">${icon("external")} Подтвердить в Telegram</button>` : ""}
+    ${authorizationTelegramUri ? `<button class="button compact login-secondary" id="telegram-login-button">${icon("external")} ${login.confirmTelegram}</button>` : ""}
   </div>`;
 }
 
@@ -1245,12 +1258,13 @@ function visibleApproval(): PendingApproval | null {
 function renderApprovalDialog(): string {
   const approval = visibleApproval();
   if (!approval) return "";
-  const numbers = approval.choices.map((choice) => `<button class="button approval-number" data-approval-number="${choice}" ${answeringApproval ? "disabled" : ""} aria-label="Число ${choice}">${choice}</button>`).join("");
+  const login = copy.login;
+  const numbers = approval.choices.map((choice) => `<button class="button approval-number" data-approval-number="${choice}" ${answeringApproval ? "disabled" : ""} aria-label="${login.numberLabel} ${choice}">${choice}</button>`).join("");
   return `<div class="dialog-backdrop"><section class="process-dialog approval-dialog card" role="alertdialog" aria-modal="true" aria-labelledby="approval-title" aria-describedby="approval-text" data-approval-id="${escapeAttribute(approval.id)}">
-    <header class="dialog-header"><div><h2 id="approval-title">Вход на новом устройстве</h2><p>${escapeHtml(approval.platformLabel)} · ${escapeHtml(approval.deviceName)}</p></div></header>
-    <p class="approval-text" id="approval-text">Выберите число, которое сейчас показано на этом устройстве. Если вход начинали не вы, нажмите «Это не я» — устройство не получит доступ.</p>
+    <header class="dialog-header"><div><h2 id="approval-title">${login.newDevice}</h2><p>${escapeHtml(approval.platformLabel)} · ${escapeHtml(approval.deviceName)}</p></div></header>
+    <p class="approval-text" id="approval-text">${login.approvalHint}</p>
     <div class="approval-numbers">${numbers}</div>
-    <footer class="dialog-actions"><button class="button" id="approval-later" ${answeringApproval ? "disabled" : ""}>Позже</button><span class="dialog-spacer"></span><button class="button danger" id="approval-decline" ${answeringApproval ? "disabled" : ""}>Это не я</button></footer>
+    <footer class="dialog-actions"><button class="button" id="approval-later" ${answeringApproval ? "disabled" : ""}>${login.later}</button><span class="dialog-spacer"></span><button class="button danger" id="approval-decline" ${answeringApproval ? "disabled" : ""}>${login.reject}</button></footer>
   </section></div>`;
 }
 
@@ -1260,7 +1274,7 @@ async function answerApproval(id: string, number: number | null): Promise<void> 
   try {
     const result = await window.levik.answerApproval(id, number);
     hiddenApprovals.add(id);
-    showToast(result === "approved" ? "Вход подтверждён" : "Вход отменён: устройство не получит доступ", "notice");
+    showToast(result === "approved" ? copy.login.approved : copy.login.rejected, "notice");
   } catch (error) {
     showToast(error instanceof Error ? error.message : String(error));
   } finally {
@@ -1285,32 +1299,32 @@ function bindApprovalDialog(): void {
 
 function renderSupportDialog(dialog: { creating: boolean; url: string | null }): string {
   const content = dialog.url
-    ? `<p class="support-dialog-text">Ссылка скопирована. Вставьте её в чат поддержки и опишите, что произошло. Открыть отчёт можно один раз в течение 7 дней.</p>
-      <label class="support-link-label" for="support-link">Ссылка на отчёт</label>
-      <div class="support-link-row"><input class="support-link" id="support-link" type="text" readonly value="${escapeAttribute(dialog.url)}" /><button class="button" id="copy-support-link">${icon("check")} Скопировать</button></div>`
-    : `<p class="support-dialog-text">Отчёт поможет быстрее разобраться с подключением. В него войдут версии приложения и Windows, состояние подключения, выбранный сервер, настройки и последние записи журнала. IP-адреса, посещённые сайты и данные аккаунта в журнале скрыты.</p>
-      <p class="support-dialog-text">Отчёт шифруется на этом компьютере, а ключ остаётся только в ссылке. Прочитать отчёт сможет тот, кому вы её отправите.</p>`;
+    ? `<p class="support-dialog-text">${copy.support.copied}</p>
+      <label class="support-link-label" for="support-link">${copy.support.link}</label>
+      <div class="support-link-row"><input class="support-link" id="support-link" type="text" readonly value="${escapeAttribute(dialog.url)}" /><button class="button" id="copy-support-link">${icon("check")} ${copy.support.copy}</button></div>`
+    : `<p class="support-dialog-text">${windowsCopy.supportContents}</p>
+      <p class="support-dialog-text">${copy.support.privacy}</p>`;
   const subscription = state?.account?.subscriptions.find((item) => item.uuid === state?.selectedSubscriptionId);
   const expired = subscription?.expireAt && Date.parse(subscription.expireAt) <= Date.now();
   const full = subscription && subscription.devices.limit > 0 && subscription.devices.used >= subscription.devices.limit;
   const shortcuts = dialog.url || (!expired && !full) ? "" : `<div class="toolbar">
-    ${full ? `<button class="button compact" id="diagnosis-devices">Освободить слот</button>` : ""}
-    ${expired && subscription?.actions.renew ? `<button class="button compact" id="diagnosis-renew">Продлить подписку</button>` : ""}
+    ${full ? `<button class="button compact" id="diagnosis-devices">${copy.support.freeSlot}</button>` : ""}
+    ${expired && subscription?.actions.renew ? `<button class="button compact" id="diagnosis-renew">${copy.support.renew}</button>` : ""}
   </div>`;
   const check = dialog.url ? "" : renderDiagnosis() + shortcuts;
   const actions = dialog.url
-    ? `<span class="dialog-spacer"></span><button class="button" id="close-support-dialog-footer">Закрыть</button><button class="button primary" id="open-support-chat">${icon("external")} Открыть чат поддержки</button>`
-    : `<button class="button" id="support-without-report">${icon("external")} Написать без отчёта</button><span class="dialog-spacer"></span><button class="button primary" id="create-support-report" ${dialog.creating ? "disabled" : ""}>${dialog.creating ? `<span class="spinner"></span> Готовим отчёт…` : `${icon("support")} Создать отчёт`}</button>`;
-  return `<div class="dialog-backdrop" id="support-dialog-backdrop"><section class="process-dialog support-dialog card" role="dialog" aria-modal="true" aria-labelledby="support-dialog-title"><header class="dialog-header"><div><h2 id="support-dialog-title">Сообщить о проблеме</h2><p>Чат поддержки Levik VPN в Telegram</p></div><button class="button icon-button" id="close-support-dialog" aria-label="Закрыть">${icon("close")}</button></header><div class="support-dialog-body">${check}${content}</div><footer class="dialog-actions">${actions}</footer></section></div>`;
+    ? `<span class="dialog-spacer"></span><button class="button" id="close-support-dialog-footer">${copy.settings.close}</button><button class="button primary" id="open-support-chat">${icon("external")} ${copy.support.openChat}</button>`
+    : `<button class="button" id="support-without-report">${icon("external")} ${copy.support.withoutReport}</button><span class="dialog-spacer"></span><button class="button primary" id="create-support-report" ${dialog.creating ? "disabled" : ""}>${dialog.creating ? `<span class="spinner"></span> ${copy.support.building}` : `${icon("support")} ${copy.support.create}`}</button>`;
+  return `<div class="dialog-backdrop" id="support-dialog-backdrop"><section class="process-dialog support-dialog card" role="dialog" aria-modal="true" aria-labelledby="support-dialog-title"><header class="dialog-header"><div><h2 id="support-dialog-title">${copy.support.title}</h2><p>${copy.support.chat}</p></div><button class="button icon-button" id="close-support-dialog" aria-label="${copy.settings.close}">${icon("close")}</button></header><div class="support-dialog-body">${check}${content}</div><footer class="dialog-actions">${actions}</footer></section></div>`;
 }
 
 function renderDiagnosis(): string {
   const { running, result } = diagnosis;
   const body = running || !result
-    ? `<p class="diagnosis-text"><span class="spinner small"></span> Проверяем сеть, VPN и популярные сервисы…</p>`
+    ? `<p class="diagnosis-text"><span class="spinner small"></span> ${copy.support.checking}</p>`
     : `<p class="diagnosis-text">${escapeHtml(result.text)}</p>${result.action && result.action !== "support" && result.actionLabel
       ? `<button class="button" id="diagnosis-action" data-diagnosis-action="${escapeAttribute(result.action)}">${escapeHtml(result.actionLabel)}</button>`
-      : ""}${result.action === "retry" ? "" : `<button class="button compact" id="diagnosis-recheck">Проверить снова</button>`}`;
+      : ""}${result.action === "retry" ? "" : `<button class="button compact" id="diagnosis-recheck">${copy.support.recheck}</button>`}`;
   return `<section class="diagnosis" aria-live="polite" aria-busy="${running}"><span class="diagnosis-icon">${icon("pulse")}</span><div class="diagnosis-body">${body}</div></section>`;
 }
 
@@ -1515,8 +1529,8 @@ function bindPageEvents(): void {
     const subscriptionId = button.dataset.revokeSubscriptionId;
     const deviceId = button.dataset.revokeDeviceId;
     if (!subscriptionId || !deviceId) return;
-    const label = state?.account?.subscriptions.find((item) => item.uuid === subscriptionId)?.devices.items.find((item) => item.id === deviceId)?.label ?? "это устройство";
-    if (confirm(`Отвязать «${label}» от подписки?`)) void run(() => window.levik.revokeDevice(subscriptionId, deviceId));
+    const label = state?.account?.subscriptions.find((item) => item.uuid === subscriptionId)?.devices.items.find((item) => item.id === deviceId)?.label ?? copy.profile.defaultDevice;
+    if (confirm(copy.profile.unlinkConfirm(label))) void run(() => window.levik.revokeDevice(subscriptionId, deviceId));
   }));
   document.querySelectorAll<HTMLElement>("[data-shield-subscription-id]").forEach((button) => listen(button, "click", () => {
     const subscriptionId = button.dataset.shieldSubscriptionId;
@@ -1585,7 +1599,7 @@ function bindPageEvents(): void {
     if (url) void run(() => navigator.clipboard.writeText(url));
   });
   listen(document.getElementById("logout-button"), "click", () => {
-    if (confirm("Выйти из Levik Account на этом компьютере? Текущий VPN-туннель будет остановлен.")) void run(() => window.levik.logout());
+    if (confirm(copy.profile.signOutConfirm)) void run(() => window.levik.logout());
   });
   pairingUi.bind();
 }
@@ -1716,7 +1730,7 @@ async function runDiagnosis(): Promise<void> {
   } catch {
     diagnosis = {
       running: false,
-      result: { verdict: "FAILED", text: "Не удалось проверить. Создайте отчёт — поддержка разберётся.", action: null, actionLabel: null },
+      result: { verdict: "FAILED", text: copy.support.checkFailed, action: null, actionLabel: null },
     };
   }
   render();
@@ -1755,7 +1769,7 @@ function applyProcessFilter(): void {
 }
 
 function applyServerFilter(): void {
-  const query = serverSearchQuery.trim().toLocaleLowerCase("ru");
+  const query = serverSearchQuery.trim().toLocaleLowerCase(desktopLocale);
   let visible = 0;
   document.querySelectorAll<HTMLElement>("[data-server-filter]").forEach((element) => {
     const matchesSearch = !query || (element.dataset.serverFilter ?? "").includes(query);
@@ -1776,7 +1790,7 @@ function snapshotRenderKey(snapshot: AppSnapshot): string {
 
 function updateLiveData(): void {
   if (!state) return;
-  updateTrafficHistory(root, state.trafficHistory ?? [], formatBytes);
+  updateTrafficHistory(root, state.trafficHistory ?? [], formatBytes, desktopLocale);
   document.querySelectorAll<HTMLElement>("[data-session-duration]").forEach((element) => {
     element.textContent = formatDuration(sessionSeconds());
   });
@@ -1788,14 +1802,14 @@ function updateLiveData(): void {
     const bar = document.querySelector<HTMLElement>(`[data-drop-progress="${CSS.escape(transfer.id)}"]`);
     if (bar) bar.style.width = `${dropPercent(transfer)}%`;
     const line = document.querySelector<HTMLElement>(`[data-drop-amount="${CSS.escape(transfer.id)}"]`);
-    if (line) line.textContent = dropAmountText(transfer);
+    if (line) line.textContent = dropAmountText(transfer, desktopLocale);
   }
   dropUi.live();
   const logView = document.querySelector<HTMLElement>(".log-view");
   if (logView) {
     const previousHeight = logView.scrollHeight;
     const previousTop = logView.scrollTop;
-    logView.textContent = state.logs.join("\n") || "Событий пока нет";
+    logView.textContent = state.logs.join("\n") || copy.stats.empty;
     logView.scrollTop = previousTop <= 4 ? 0 : previousTop + logView.scrollHeight - previousHeight;
   }
 }
@@ -1827,11 +1841,11 @@ function sessionSeconds(): number {
 }
 
 function statusTitle(status: AppSnapshot["status"]): string {
-  return ({ disconnected: "Не подключено", connecting: "Подключение", connected: "VPN включён", reconnecting: "Восстановление", disconnecting: "Отключение", error: "Ошибка соединения" })[status];
+  return copy.status[status];
 }
 
 function routingTitle(mode: AppSettings["routingMode"]): string {
-  return ({ global: "Весь трафик", bypassRu: "Сайты вне России", blockedOnly: "Выбранные сайты" })[mode];
+  return copy.routing[mode];
 }
 
 function serverProtocol(server: TunnelServer): string {
@@ -1890,10 +1904,11 @@ function formatDuration(seconds: number): string {
 }
 
 function formatBytes(bytes: number): string {
-  if (bytes < 1024) return `${bytes} Б`;
-  if (bytes < 1024 ** 2) return `${(bytes / 1024).toFixed(1)} КБ`;
-  if (bytes < 1024 ** 3) return `${(bytes / 1024 ** 2).toFixed(1)} МБ`;
-  return `${(bytes / 1024 ** 3).toFixed(1)} ГБ`;
+  const [b, kb, mb, gb] = copy.stats.byteUnits;
+  if (bytes < 1024) return `${bytes} ${b}`;
+  if (bytes < 1024 ** 2) return `${(bytes / 1024).toFixed(1)} ${kb}`;
+  if (bytes < 1024 ** 3) return `${(bytes / 1024 ** 2).toFixed(1)} ${mb}`;
+  return `${(bytes / 1024 ** 3).toFixed(1)} ${gb}`;
 }
 
 function requiredElement(id: string): HTMLElement {

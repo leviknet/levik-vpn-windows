@@ -1,5 +1,6 @@
 import { DESKTOP_IPC } from "../desktop-core/shared/ipc";
 import type { DailyTraffic } from "../desktop-core/shared/contracts";
+import type { DesktopLocale } from "../desktop-core/shared/locale";
 import type { ServiceRouteStatus } from "./serviceRoutes";
 import type { DropAnswer, DropControl, DropSnapshot } from "./drop";
 import type { RemoteCommand, RemoteSnapshot } from "./remote";
@@ -315,6 +316,7 @@ export interface PendingApproval {
 export type ApprovalAnswerResult = "approved" | "declined";
 
 export interface LevikDesktopApi {
+  readonly locale: DesktopLocale;
   connectGuest(invitation: string): Promise<void>;
   disconnectGuest(): Promise<void>;
   importGuestInvite(): Promise<void>;

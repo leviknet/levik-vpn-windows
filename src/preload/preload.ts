@@ -1,8 +1,11 @@
 import { contextBridge, ipcRenderer, webUtils } from "electron";
+import { DESKTOP_LOCALE_ARGUMENT } from "../desktop-core/shared/locale";
 import { IPC } from "../shared/contracts";
 import type { AppSettings, AppSnapshot, AppTab, DiagnosisSummary, LevikDesktopApi } from "../shared/contracts";
 
+const localeArgument = [...process.argv].reverse().find((argument) => argument.startsWith(DESKTOP_LOCALE_ARGUMENT));
 const api: LevikDesktopApi = {
+  locale: localeArgument === DESKTOP_LOCALE_ARGUMENT + "en" ? "en" : "ru",
   connectGuest: (invitation) => ipcRenderer.invoke(IPC.connectGuest, invitation),
   disconnectGuest: () => ipcRenderer.invoke(IPC.disconnectGuest),
   importGuestInvite: () => ipcRenderer.invoke(IPC.importGuestInvite),
