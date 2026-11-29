@@ -38,6 +38,9 @@ jobs:
 
       - run: npm ci
 
+      - name: Verify the embedded installer preflight under Windows PowerShell
+        run: node scripts/package-nsis.mjs --verify-preflight
+
       - uses: actions/setup-go@v6
         with:
           go-version: '1.26.8'

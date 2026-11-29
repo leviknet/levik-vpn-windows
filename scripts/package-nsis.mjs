@@ -1,5 +1,5 @@
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
@@ -20,12 +20,20 @@ const head = compressed.slice(0, 700);
 const tail = compressed.slice(700);
 const launch = [
   "$ErrorActionPreference='Stop';$env:PSModulePath=$PSHOME+'\\Modules'",
-  "$data=[Convert]::FromBase64String($env:LEVIK_INSTALL_CHECK_HEAD+$env:LEVIK_INSTALL_CHECK_TAIL)",
-  "$s=[IO.Compression.GZipStream]::new([IO.MemoryStream]::new($data),0)",
+  "$d=[Convert]::FromBase64String($env:LEVIK_PF_A+$env:LEVIK_PF_B)",
+  "$s=[IO.Compression.GZipStream]::new([IO.MemoryStream]::new($d),[IO.Compression.CompressionMode]0)",
   "try{&([ScriptBlock]::Create([IO.StreamReader]::new($s).ReadToEnd()))}catch{exit 42}",
 ].join("\n");
 const encodedPreflight = Buffer.from(launch, "utf16le").toString("base64");
 if (encodedPreflight.length > 840 || tail.length > 700) throw new Error("The compiled NSIS preflight exceeds its safe length");
+if (process.argv[2] === "--verify-preflight") {
+  if (process.platform !== "win32") throw new Error("The installer preflight requires Windows PowerShell");
+  const powershell = join(process.env.SystemRoot ?? "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+  execFileSync(powershell, ["-NoProfile", "-NonInteractive", "-EncodedCommand", encodedPreflight], {
+    env: { ...process.env, LEVIK_PF_A: head, LEVIK_PF_B: tail }, stdio: "inherit",
+  });
+  process.exit(0);
+}
 const temp = await mkdtemp(join(tmpdir(), "levik-nsis-"));
 const include = join(temp, "preflight.nsh");
 try {
