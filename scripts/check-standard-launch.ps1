@@ -15,13 +15,27 @@ $result = '__RESULT__'
 $app = '__APPLICATION__'
 $process = $null
 try {
-    $principal = [System.Security.Principal.WindowsPrincipal]::new(
-        [System.Security.Principal.WindowsIdentity]::GetCurrent())
+    $identity = [System.Security.Principal.WindowsIdentity]::GetCurrent()
+    $principal = [System.Security.Principal.WindowsPrincipal]::new($identity)
     if ($principal.IsInRole([System.Security.Principal.WindowsBuiltInRole]::Administrator) -or
         (Get-Process -Id $PID).SessionId -eq 0) { throw 'The test process is not an interactive standard user' }
-    $roaming = [Environment]::GetFolderPath([Environment+SpecialFolder]::ApplicationData,
-        [Environment+SpecialFolderOption]::Create)
-    if (-not $roaming) { throw 'Windows did not load the standard user profile' }
+    $profileKey = "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\$($identity.User.Value)"
+    $profileHome = [Environment]::ExpandEnvironmentVariables(
+        (Get-ItemPropertyValue -LiteralPath $profileKey -Name ProfileImagePath))
+    if ((Split-Path $profileHome -Leaf) -ne '__ACCOUNT__') { throw 'Windows did not load the fixture user profile' }
+    $roaming = Join-Path $profileHome 'AppData\Roaming'
+    $local = Join-Path $profileHome 'AppData\Local'
+    $null = [IO.Directory]::CreateDirectory($roaming)
+    $null = [IO.Directory]::CreateDirectory($local)
+    $env:USERPROFILE = $profileHome
+    $env:APPDATA = $roaming
+    $env:LOCALAPPDATA = $local
+    # This account has never signed into Explorer. Initialize its normal
+    # AppData known folders before starting Electron.
+    $shellFolders = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders'
+    if (-not (Test-Path -LiteralPath $shellFolders)) { $null = New-Item -Path $shellFolders -Force }
+    $null = New-ItemProperty -LiteralPath $shellFolders -Name 'AppData' -PropertyType ExpandString -Value $roaming -Force
+    $null = New-ItemProperty -LiteralPath $shellFolders -Name 'Local AppData' -PropertyType ExpandString -Value $local -Force
     if (-not $app) {
         [IO.File]::WriteAllText($result, 'OK')
         exit 0
@@ -55,6 +69,7 @@ try {
 }
 '@
 $launcher = $launcher.Replace('__RESULT__', $result.Replace("'", "''")).Replace('__APPLICATION__', $Application.Replace("'", "''"))
+$launcher = $launcher.Replace('__ACCOUNT__', $account)
 $powerShell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
 $password = ConvertTo-SecureString ([Guid]::NewGuid().ToString('N') + 'Aa9!') -AsPlainText -Force
 $localUser = New-LocalUser -Name $account -Password $password
