@@ -16,7 +16,7 @@
   ${If} $R0 != ""
   ${AndIf} $R0 != "$INSTDIR"
     MessageBox MB_OK|MB_ICONSTOP "Levik VPN: machine installation is outside the protected directory." /SD IDOK
-    SetErrorLevel 2
+    SetErrorLevel 21
     Quit
   ${EndIf}
   ClearErrors
@@ -24,7 +24,7 @@
   ${If} ${Errors}
   ${OrIf} $R0 != 0
     MessageBox MB_OK|MB_ICONSTOP "Levik VPN: installation directory permissions could not be verified." /SD IDOK
-    SetErrorLevel 2
+    SetErrorLevel 22
     Quit
   ${EndIf}
   !insertmacro stopLevikCores
@@ -41,16 +41,18 @@
   ExecWait '"$SYSDIR\icacls.exe" "$INSTDIR" /setowner *S-1-5-32-544 /T /Q' $R0
   ${If} ${Errors}
   ${OrIf} $R0 != 0
-    SetErrorLevel 2
+    SetErrorLevel 23
     Abort
   ${EndIf}
   ${If} ${FileExists} "$INSTDIR\resources\kill-switch\levik-kill-switch.exe"
     ClearErrors
     ExecWait '"$INSTDIR\resources\kill-switch\levik-kill-switch.exe" disable' $R0
     ${If} ${Errors}
+      SetErrorLevel 24
       Abort
     ${EndIf}
     ${If} $R0 != 0
+      SetErrorLevel 24
       Abort
     ${EndIf}
   ${EndIf}
@@ -58,7 +60,7 @@
   ExecWait '"$INSTDIR\resources\kill-switch\levik-vpn-service.exe" install' $R0
   ${If} ${Errors}
   ${OrIf} $R0 != 0
-    SetErrorLevel 2
+    SetErrorLevel 25
     Abort
   ${EndIf}
 !macroend

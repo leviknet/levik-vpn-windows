@@ -19,7 +19,7 @@ if ($LASTEXITCODE -ne 0 -or (Get-FileHash $legacy -Algorithm SHA256).Hash.ToLowe
 $installed = Start-Process -FilePath $legacy -ArgumentList '/S', '/currentuser' -PassThru -Wait
 if ($installed.ExitCode -ne 0) { throw 'Legacy installer failed' }
 
-$profile = Join-Path $env:APPDATA 'Levik VPN'
+$profile = Join-Path $env:APPDATA 'levik-vpn-windows'
 $null = New-Item -ItemType Directory -Path $profile -Force
 $marker = Join-Path $profile 'levik-upgrade-qa.bin'
 $bytes = [System.Text.Encoding]::UTF8.GetBytes('isolated-private-data-preserved')
@@ -28,8 +28,15 @@ $encrypted = [System.Security.Cryptography.ProtectedData]::Protect($bytes, $null
 $expectedMarker = (Get-FileHash $marker -Algorithm SHA256).Hash
 
 $installer = (Resolve-Path -LiteralPath $Candidate).Path
+$machineRoot = Join-Path $env:ProgramFiles 'Levik VPN'
+$application = Join-Path $machineRoot 'Levik VPN.exe'
+$helper = Join-Path $machineRoot 'resources\kill-switch\levik-vpn-service.exe'
+& (Join-Path $PSScriptRoot '..\build\check-installation.ps1')
 $installed = Start-Process -FilePath $installer -ArgumentList '/S' -PassThru -Wait
-if ($installed.ExitCode -ne 0) { throw 'Candidate installer failed' }
+if ($installed.ExitCode -ne 0) {
+    $state = Get-Service LevikVpnNetwork -ErrorAction SilentlyContinue
+    throw "Candidate installer failed with exit code $($installed.ExitCode). GUI present: $(Test-Path -LiteralPath $application). Helper present: $(Test-Path -LiteralPath $helper). Service: $($state.Status)"
+}
 if ((Get-Service LevikVpnNetwork).Status -ne 'Running') { throw 'Network service did not start' }
 if ((Get-FileHash $marker -Algorithm SHA256).Hash -ne $expectedMarker) { throw 'Upgrade changed stored user data' }
 $restored = [System.Security.Cryptography.ProtectedData]::Unprotect([System.IO.File]::ReadAllBytes($marker), $null, 'CurrentUser')
@@ -37,9 +44,6 @@ if ([System.Text.Encoding]::UTF8.GetString($restored) -ne [System.Text.Encoding]
     throw 'The same account could not decrypt its data after the update'
 }
 
-$machineRoot = Join-Path $env:ProgramFiles 'Levik VPN'
-$application = Join-Path $machineRoot 'Levik VPN.exe'
-$helper = Join-Path $machineRoot 'resources\kill-switch\levik-vpn-service.exe'
 if (-not (Test-Path -LiteralPath $application)) { throw 'Candidate is absent from Program Files' }
 & $helper check
 if ($LASTEXITCODE -ne 5) { throw 'Service accepted a request from outside the installed GUI' }
@@ -51,6 +55,7 @@ $launcher = @'
 $ErrorActionPreference = 'Stop'
 $result = '__RESULT__'
 $app = '__APPLICATION__'
+$profile = Join-Path $env:APPDATA 'levik-vpn-windows'
 $process = $null
 try {
     $principal = [System.Security.Principal.WindowsPrincipal]::new(
@@ -58,12 +63,14 @@ try {
     if ($principal.IsInRole([System.Security.Principal.WindowsBuiltInRole]::Administrator) -or
         (Get-Process -Id $PID).SessionId -eq 0) { throw 'The test process is not an interactive standard user' }
     $process = Start-Process -FilePath $app -PassThru
-    $log = Join-Path $env:APPDATA 'Levik VPN\logs\levik-vpn.log'
+    $log = Join-Path $profile 'logs\levik-vpn.log'
+    $identityFile = Join-Path $profile 'secure-v1\device_identity.json'
     $until = (Get-Date).AddSeconds(45)
     do {
         $process.Refresh()
         if ($process.HasExited) { throw 'GUI exited before initializing the network service' }
         if ((Test-Path -LiteralPath $log) -and
+            (Test-Path -LiteralPath $identityFile) -and
             (Select-String -LiteralPath $log -SimpleMatch 'Levik VPN network service ready' -Quiet)) {
             [IO.File]::WriteAllText($result, 'OK')
             exit 0
