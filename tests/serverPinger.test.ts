@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { createSocket, type RemoteInfo, type Socket as UdpSocket } from "node:dgram";
+import { once } from "node:events";
 import { createServer } from "node:net";
 import { setTimeout as delay } from "node:timers/promises";
 import { extractServerEndpoint, measureServerLatency } from "../src/main/vpn/serverPinger";
@@ -80,16 +81,21 @@ describe("Windows server pinger", () => {
   });
 
   it("keeps TCP fallback when UDP does not respond", async () => {
-    await withUdpServer(async (_socket, port) => {
-      const tcp = createServer((socket) => socket.destroy());
-      await new Promise<void>((resolve) => tcp.listen(port, "127.0.0.1", resolve));
-      try {
+    const tcp = createServer((socket) => socket.destroy());
+    try {
+      tcp.listen(0, "127.0.0.1");
+      await once(tcp, "listening");
+      const address = tcp.address();
+      if (!address || typeof address === "string") throw new Error("Local TCP address unavailable");
+      // Windows reserves different dynamic ranges for TCP and UDP. Allocate
+      // the port on the transport this test needs to actively accept.
+      await withUdpServer(async (_socket, port) => {
         expect(await measureServerLatency(server({ protocol: "hysteria", settings: { address: "127.0.0.1", port } }))).toBeGreaterThan(0);
         expect(await measureServerLatency(server({ protocol: "vless", settings: { address: "127.0.0.1", port } }))).toBeGreaterThan(0);
-      } finally {
-        await new Promise<void>((resolve) => tcp.close(() => resolve()));
-      }
-    });
+      }, address.port);
+    } finally {
+      await new Promise<void>((resolve) => tcp.close(() => resolve()));
+    }
   }, 7_000);
 
   it("returns no latency for a silent UDP endpoint without TCP service", async () => {
@@ -104,10 +110,11 @@ function server(outbound: Record<string, unknown>): TunnelServer {
   return { id: "probe-test", tag: "probe-test", name: "Probe test", countryCode: "", outbound };
 }
 
-async function withUdpServer(run: (socket: UdpSocket, port: number) => Promise<void>): Promise<void> {
+async function withUdpServer(run: (socket: UdpSocket, port: number) => Promise<void>, port = 0): Promise<void> {
   const socket = createSocket("udp4");
-  await new Promise<void>((resolve) => socket.bind(0, "127.0.0.1", resolve));
   try {
+    socket.bind(port, "127.0.0.1");
+    await once(socket, "listening");
     await run(socket, socket.address().port);
   } finally {
     await new Promise<void>((resolve) => socket.close(() => resolve()));
