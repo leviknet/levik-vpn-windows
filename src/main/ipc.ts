@@ -1,4 +1,4 @@
-import { parseSiteRequest } from "../desktop-core/shared/serviceCheck";
+import { parseSiteRequest, isTrialAction } from "../desktop-core/shared/serviceCheck";
 import { clipboard, dialog, ipcMain, shell } from "electron";
 import type { BrowserWindow, IpcMainInvokeEvent } from "electron";
 import type { DesktopLocale } from "../desktop-core/shared/locale";
@@ -141,6 +141,11 @@ export function registerIpc(controller: AppController, window: BrowserWindow, li
   ipcMain.handle(IPC.diagnose, (event, site: unknown) => {
     if (event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame) throw new Error("Invalid source");
     return controller.diagnose(parseSiteRequest(site));
+  });
+  ipcMain.handle(IPC.serviceTrial, (event, action: unknown, id: unknown) => {
+    if (event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame
+      || !isTrialAction(action) || typeof id !== "string" || !/^[0-9a-f-]{36}$/.test(id)) throw new Error("Invalid trial request");
+    return controller.serviceTrial(action, id);
   });
   ipcMain.handle(IPC.cancelDiagnosis, (event) => {
     if (event.sender === window.webContents && event.senderFrame === window.webContents.mainFrame) controller.cancelDiagnosis();
