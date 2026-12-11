@@ -1,3 +1,5 @@
+import type { SiteRequest } from "../desktop-core/shared/serviceCheck";
+import type { AccessCheck } from "../desktop-core/shared/access";
 import { DESKTOP_IPC } from "../desktop-core/shared/ipc";
 import type { DailyTraffic } from "../desktop-core/shared/contracts";
 import type { DesktopUpdateChannel } from "../desktop-core/shared/contracts";
@@ -105,6 +107,7 @@ export interface SubscriptionSummary {
 }
 
 export interface AccountSummary {
+  trialEligible?: boolean;
   userLabel: string;
   subscriptions: SubscriptionSummary[];
 }
@@ -217,6 +220,7 @@ export interface AppSnapshot {
   externalPoolProgress?: import("./externalPool").ExternalPoolProgress | null;
   sessionAvailable: boolean;
   account: AccountSummary | null;
+  accessCheck?: AccessCheck;
   servers: TunnelServer[];
   serverLatencies: Record<string, number | null>;
   /** Servers going into maintenance: server id → end of the work (ms since epoch). */
@@ -274,6 +278,7 @@ export function isDiagnosisAction(value: unknown): value is DiagnosisAction {
 
 /** "It's not the VPN": one sentence and at most one button. */
 export interface DiagnosisSummary {
+  route?: string;
   /** A stable code for support, such as SERVICE_RESTRICTED. */
   verdict: string;
   text: string;
@@ -357,11 +362,12 @@ export interface LevikDesktopApi {
   checkForUpdates(): Promise<void>;
   downloadUpdate(): Promise<void>;
   installUpdate(): Promise<void>;
-  /** Creates the note, copies its link and returns it. */
-  createSupportReport(): Promise<string>;
+  /** Creates the note and returns the link. Copying is an explicit user action. */
+  createSupportReport(includeLog?: boolean): Promise<string>;
   /** Checks the network, the VPN and popular services; the support report includes the result. */
-  diagnose(): Promise<DiagnosisSummary>;
-  applyDiagnosisAction(action: DiagnosisAction): Promise<void>;
+  diagnose(site?: SiteRequest): Promise<DiagnosisSummary>;
+  cancelDiagnosis(): Promise<void>;
+  applyDiagnosisAction(action: DiagnosisAction): Promise<DiagnosisSummary | void>;
   dismissAnnouncement(id: string): Promise<void>;
   /** Opens the page in the browser, signed in to the same account when possible. */
   openCabinet(target: CabinetTarget): Promise<void>;

@@ -122,6 +122,7 @@ function createWindow(): BrowserWindow {
     if (controller?.snapshot().settings.closeToTray ?? true) window.hide();
     else requestQuit();
   });
+  window.on("focus", () => controller?.returnedFromCabinet());
   window.on("show", refreshTrayMenu);
   window.on("hide", refreshTrayMenu);
   return window;

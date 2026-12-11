@@ -48,6 +48,25 @@ async function harness(verifyMain?: NonNullable<ConstructorParameters<typeof Ser
 }
 
 describe("manual same-core HotSwitch", () => {
+  it("reverts an acknowledged diagnostic switch if the repeated check fails", async () => {
+    const h = await harness(async () => true);
+    const verify = vi.fn(async () => false);
+    expect(await h.session.selectMain("s1", verify)).toEqual({ status: "failed" });
+    expect(verify).toHaveBeenCalledOnce();
+    expect(overrideServiceRoute).toHaveBeenCalledTimes(2);
+    expect(h.session.mainServerId).toBe("s0");
+    expect(h.session.mainSelectionCertain).toBe(true);
+    expect(h.report).not.toHaveBeenCalled();
+  });
+
+  it("discards a diagnostic result when the network changes during the recheck", async () => {
+    const h = await harness(async () => true);
+    const result = await h.session.selectMain("s1", async () => { h.env.network = "other"; return true; });
+    expect(result.status).toBe("cancelled");
+    expect(h.session.mainServerId).toBe("s0");
+    expect(h.report).not.toHaveBeenCalled();
+  });
+
   it("publishes the new target only after the candidate passed verification and the core acknowledged it", async () => {
     const proof = deferred<boolean>(), ack = deferred<void>();
     const h = await harness(async () => await proof.promise);
