@@ -53,6 +53,9 @@ await Promise.all([
 await Promise.all([
   cp("src/renderer/index.html", "dist/renderer/index.html"),
   cp("src/renderer/styles.css", "dist/renderer/styles.css"),
+  cp("src/renderer/art", "dist/renderer/art", { recursive: true }),
+  ...["desktop", "dial", "panels", "servers", "game"].map((name) =>
+    cp(`src/desktop-core/renderer/${name}.css`, `dist/renderer/${name}.css`)),
   cp("build/icon.ico", "dist/assets/icon.ico"),
   cp("build/logo.png", "dist/assets/logo.png"),
   cp("build/logo-light.png", "dist/assets/logo-light.png"),

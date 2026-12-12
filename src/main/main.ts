@@ -96,10 +96,10 @@ function createWindow(): BrowserWindow {
   const window = new BrowserWindow({
     width: 1120,
     height: 760,
-    minWidth: 900,
-    minHeight: 640,
+    minWidth: 400,
+    minHeight: 620,
     show: false,
-    backgroundColor: "#07101f",
+    backgroundColor: "#090e18",
     title: "Levik VPN",
     icon: applicationIconPath(),
     autoHideMenuBar: true,

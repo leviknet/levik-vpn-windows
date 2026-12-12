@@ -349,6 +349,7 @@ export interface LevikDesktopApi {
   selectAutomatic(): Promise<void>;
   connect(): Promise<void>;
   disconnect(): Promise<void>;
+  pauseVpn(minutes: 15 | 60): Promise<void>;
   updateSettings(patch: Partial<AppSettings>): Promise<void>;
   openExternal(url: string): Promise<void>;
   listProcesses(): Promise<WindowsProcess[]>;
