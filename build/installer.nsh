@@ -66,25 +66,28 @@
   ExecWait '"$SYSDIR\icacls.exe" "$INSTDIR" /setowner *S-1-5-32-544 /T /Q' $R0
   ${If} ${Errors}
   ${OrIf} $R0 != 0
+    MessageBox MB_OK|MB_ICONSTOP "Levik VPN: не удалось настроить права на файлы. Сообщите поддержке код W23." /SD IDOK
     SetErrorLevel 23
     Abort
   ${EndIf}
-  ${If} ${FileExists} "$INSTDIR\resources\kill-switch\levik-kill-switch.exe"
-    ClearErrors
-    ExecWait '"$INSTDIR\resources\kill-switch\levik-kill-switch.exe" disable' $R0
-    ${If} ${Errors}
-      SetErrorLevel 24
-      Abort
-    ${EndIf}
-    ${If} $R0 != 0
-      SetErrorLevel 24
-      Abort
-    ${EndIf}
-  ${EndIf}
+  ; The service clears old filters and restores DNS before reporting Running.
+  ; Do not abort before registration on a separate, duplicate cleanup attempt.
+  levikInstallService:
   ClearErrors
   ExecWait '"$INSTDIR\resources\kill-switch\levik-vpn-service.exe" install' $R0
   ${If} ${Errors}
-  ${OrIf} $R0 != 0
+    StrCpy $R0 25
+  ${ElseIf} $R0 == 0
+    ; Verify independently: a helper that returned without registering the
+    ; service must not leave the user with a false success screen.
+    nsExec::Exec /TIMEOUT=10000 '"$SYSDIR\sc.exe" query LevikVpnNetwork'
+    Pop $R1
+    ${If} $R1 != 0
+      StrCpy $R0 51
+    ${EndIf}
+  ${EndIf}
+  ${If} $R0 != 0
+    MessageBox MB_RETRYCANCEL|MB_ICONSTOP "Levik VPN: не удалось запустить сетевую службу (W$R0).$\r$\nПовторить установку службы без переустановки приложения?$\r$\nЕсли ошибка повторится, сообщите поддержке код W$R0." /SD IDCANCEL IDRETRY levikInstallService
     SetErrorLevel 25
     Abort
   ${EndIf}

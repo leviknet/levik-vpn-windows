@@ -124,9 +124,9 @@ func main() {
 		os.Exit(87)
 	}
 	if os.Args[1] == "install" || os.Args[1] == "uninstall" {
-		if err := registerService(os.Args[1] == "install"); err != nil {
-			fmt.Fprintln(os.Stderr, "Не удалось настроить службу Levik VPN")
-			os.Exit(1)
+		if code, err := registerService(os.Args[1] == "install"); err != nil {
+			fmt.Fprintln(os.Stderr, "Не удалось настроить службу Levik VPN, код", code)
+			os.Exit(code)
 		}
 		return
 	}
@@ -353,14 +353,17 @@ type broker struct {
 }
 
 func (b *broker) Execute(_ []string, changes <-chan svc.ChangeRequest, status chan<- svc.Status) (bool, uint32) {
-	status <- svc.Status{State: svc.StartPending}
+	status <- svc.Status{State: svc.StartPending, WaitHint: 25_000}
 	pipe, err := winio.ListenPipe(pipeName, &winio.PipeConfig{SecurityDescriptor: pipeSecurity})
 	if err != nil {
-		return true, 1
+		return true, setupPipe
 	}
-	if b.cleanNetwork() != nil {
+	if err := b.cleanNetwork(); err != nil {
 		pipe.Close()
-		return true, 1
+		if errors.Is(err, errGuardCleanup) {
+			return true, setupGuard
+		}
+		return true, setupDNS
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
@@ -533,11 +536,7 @@ func (b *broker) release() {
 }
 
 func (b *broker) cleanNetwork() error {
-	var guardError error
-	if b.guard("disable") != 0 {
-		guardError = errors.New("cannot clear firewall protection")
-	}
-	return errors.Join(guardError, restoreDNSPolicy())
+	return cleanupNetwork(b.guard, restoreDNSPolicy)
 }
 
 func (b *broker) guard(arguments ...string) uint32 {

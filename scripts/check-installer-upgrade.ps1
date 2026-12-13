@@ -39,6 +39,22 @@ if ($installed.ExitCode -ne 0) {
 }
 if ((Get-Service LevikVpnNetwork).Status -ne 'Running') { throw 'Network service did not start' }
 if ((Get-FileHash $marker -Algorithm SHA256).Hash -ne $expectedMarker) { throw 'Upgrade changed stored user data' }
+
+# Reproduce an interrupted installation on this isolated runner. Leave the
+# installed application, both helpers and the encrypted profile in place.
+& $helper uninstall
+if ($LASTEXITCODE -ne 0) { throw 'Could not prepare missing-service fixture' }
+& "$env:SystemRoot\System32\sc.exe" query LevikVpnNetwork | Out-Null
+if ($LASTEXITCODE -ne 1060) { throw 'Expected an absent Windows service before repair' }
+foreach ($file in @($application, $helper, (Join-Path $machineRoot 'resources\kill-switch\levik-kill-switch.exe'))) {
+    if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { throw 'Incomplete missing-service fixture' }
+}
+$repair = Start-Process -FilePath $installer -ArgumentList '/S' -PassThru -Wait
+if ($repair.ExitCode -ne 0) { throw "Repair failed with installer code $($repair.ExitCode)" }
+if ((Get-Service LevikVpnNetwork).Status -ne 'Running') { throw 'Repair did not restore the network service' }
+if ((Get-FileHash $marker -Algorithm SHA256).Hash -ne $expectedMarker) { throw 'Repair changed stored user data' }
+Write-Host 'Reinstall restored a missing network service without removing the user profile.'
+
 $restored = [System.Security.Cryptography.ProtectedData]::Unprotect([System.IO.File]::ReadAllBytes($marker), $null, 'CurrentUser')
 if ([System.Text.Encoding]::UTF8.GetString($restored) -ne [System.Text.Encoding]::UTF8.GetString($bytes)) {
     throw 'The same account could not decrypt its data after the update'
