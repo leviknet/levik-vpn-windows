@@ -540,6 +540,19 @@ describe("AppController tunnel recovery", () => {
     expect(controller.snapshot().statusDetail).not.toContain("Kill Switch");
   });
 
+  it("keeps the startup failure code when Kill Switch cleanup also fails", async () => {
+    const { controller, xray, killSwitch } = tunnelController();
+    xray.start.mockRejectedValueOnce(new Error("private startup details"));
+    killSwitch.disable.mockRejectedValueOnce(new KillSwitchError("Kill Switch: 31", 31));
+    await expect(controller.connect()).rejects.toMatchObject({ exitCode: 31 });
+    expect(killSwitch.disable).toHaveBeenCalledWith({ tunnelStopped: true });
+    const { logs, status, statusDetail } = controller.snapshot();
+    expect(status).toBe("error");
+    expect(statusDetail).toContain("31");
+    expect(logs.join(" ")).toContain("core_start_failed");
+    expect(logs.join(" ")).not.toContain("private startup details");
+  });
+
   it("does not leave connecting status when protection cleanup fails", async () => {
     const { controller, killSwitch, dns } = tunnelController();
     killSwitch.allowTunnel.mockRejectedValueOnce(new Error("adapter unavailable"));

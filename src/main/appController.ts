@@ -1211,6 +1211,8 @@ export class AppController extends EventEmitter<AppControllerEvents> {
         await this.xray.stop();
         if (!retainProtectionOnFailure) await this.releaseProtection();
       } catch (cleanupError) {
+        // Keep the original stage for diagnostics without logging raw startup errors.
+        this.addLog(`Ошибка подключения до остановки туннеля: ${progress.code}`);
         failure = cleanupError;
       }
       if (generation === this.connectionGeneration) {
@@ -1329,7 +1331,7 @@ export class AppController extends EventEmitter<AppControllerEvents> {
 
   private async releaseProtection(): Promise<void> {
     const results = await Promise.allSettled([
-      this.dnsLeakProtection.disable(), this.killSwitch.disable(),
+      this.dnsLeakProtection.disable(), this.killSwitch.disable({ tunnelStopped: true }),
     ]);
     for (const result of results) {
       if (result.status === "rejected") this.addLog(`Снятие защиты: ${messageOf(result.reason)}`);

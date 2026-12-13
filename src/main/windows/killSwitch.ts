@@ -123,13 +123,21 @@ export class WindowsKillSwitch {
     }
   }
 
-  async disable(): Promise<void> {
+  async disable({ tunnelStopped = false } = {}): Promise<void> {
     return this.serialize(async () => {
       if (this.platform !== "win32") return;
-      const result = await this.run(["disable"]);
-      if (!(usesNetworkService() && !this.active && result.exitCode === 1062)) {
-        this.assertSuccessful(result, "disable");
+      let result = await this.run(["disable"]);
+      if (usesNetworkService() && !this.active && result.exitCode === 1062) return;
+      // The service can lose the reply even after cleanup. Disable is idempotent.
+      // Keep the retry in this operation so it cannot undo a later enable.
+      if (tunnelStopped && result.exitCode === 31) {
+        await new Promise<void>((resolve) => setTimeout(resolve, 250));
+        result = await this.run(["disable"]);
       }
+      if (result.exitCode === 31) {
+        throw new KillSwitchError("Не удалось снять блокировку Kill Switch (код 31). Перезагрузите компьютер и попробуйте снова.", 31);
+      }
+      this.assertSuccessful(result, "disable");
       this.active = false;
     });
   }

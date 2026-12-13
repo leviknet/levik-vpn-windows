@@ -15,6 +15,32 @@ function recordingRunner(
 }
 
 describe("Windows Kill Switch lifecycle", () => {
+  it("retries a transient service failure once after the tunnel has stopped", async () => {
+    const commands: string[][] = [];
+    const policy = new WindowsKillSwitch(() => "xray.exe", {
+      platform: "win32", helperExecutablePath: "helper.exe", run: recordingRunner(commands, [0, 31, 0]),
+    });
+    await policy.enable();
+    await policy.disable({ tunnelStopped: true });
+    expect(commands.map(([command]) => command)).toEqual(["enable", "disable", "disable"]);
+    expect(policy.isActive()).toBe(false);
+  });
+
+  it.each([
+    { tunnelStopped: true, code: 31, attempts: 2 },
+    { tunnelStopped: true, code: 5, attempts: 1 },
+    { tunnelStopped: false, code: 31, attempts: 1 },
+  ])("keeps protection pending on error $code (stopped: $tunnelStopped)", async ({ tunnelStopped, code, attempts }) => {
+    const commands: string[][] = [];
+    const policy = new WindowsKillSwitch(() => "xray.exe", {
+      platform: "win32", helperExecutablePath: "helper.exe", run: recordingRunner(commands, [0, code, code]),
+    });
+    await policy.enable();
+    await expect(policy.disable({ tunnelStopped })).rejects.toMatchObject({ exitCode: code });
+    expect(commands.filter(([command]) => command === "disable")).toHaveLength(attempts);
+    expect(policy.isActive()).toBe(true);
+  });
+
   it("installs the boot-scoped boundary before allowing the tunnel", async () => {
     const commands: string[][] = [];
     const killSwitch = new WindowsKillSwitch(() => "C:\\Levik\\xray.exe", {
