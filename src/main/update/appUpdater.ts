@@ -1,6 +1,7 @@
 import { EventEmitter } from "node:events";
 import { app } from "electron";
-import { autoUpdater } from "electron-updater";
+import { autoUpdater, type UpdateInfo } from "electron-updater";
+import { releaseNotesText } from "../../desktop-core/shared/releaseNotes";
 import type { DesktopUpdateChannel } from "../../desktop-core/shared/contracts";
 import { resolveDesktopLocale, type DesktopLocale } from "../../desktop-core/shared/locale";
 import { nativeMessages } from "../../desktop-core/shared/nativeLocale";
@@ -46,7 +47,7 @@ export class AppUpdater extends EventEmitter<AppUpdaterEvents> {
     autoUpdater.on("checking-for-update", () => this.patch({ status: "checking", message: this.copy.checking }));
     autoUpdater.on("update-available", (info) => {
       if (this.checkingManaged || ["downloading", "downloaded", "installing"].includes(this.state.status)) return;
-      this.showAvailable(info.version, null);
+      this.showAvailable(info, null);
     });
     autoUpdater.on("update-not-available", () => { if (!this.checkingManaged) this.showUpToDate(); });
     autoUpdater.on("download-progress", (progress) => this.patch({ status: "downloading", progress: Math.round(progress.percent), message: this.copy.downloading }));
@@ -132,7 +133,7 @@ export class AppUpdater extends EventEmitter<AppUpdaterEvents> {
           this.setFeed(feed);
           const result = await autoUpdater.checkForUpdates();
           if (!result || result.updateInfo.version !== release.version) continue;
-          if (result.isUpdateAvailable) this.showAvailable(result.updateInfo.version, release);
+          if (result.isUpdateAvailable) this.showAvailable(result.updateInfo, release);
           else this.showUpToDate();
           return true;
         } catch { /* Try the next approved feed. */ }
@@ -157,9 +158,11 @@ export class AppUpdater extends EventEmitter<AppUpdaterEvents> {
     this.patch({ status: "upToDate", version: app.getVersion(), progress: null, message, required: false, releaseTitle: null, releaseNotes: null });
   }
 
-  private showAvailable(version: string, release: ManagedRelease | null): void {
+  private showAvailable(info: UpdateInfo, release: ManagedRelease | null): void {
+    const { version } = info;
     this.patch({ status: "available", version, progress: 0, message: this.copy.available(version),
-      required: release?.required ?? false, releaseTitle: release?.title ?? null, releaseNotes: release?.notes ?? null });
+      required: release?.required ?? false, releaseTitle: release?.title ?? null,
+      releaseNotes: release?.notes ?? releaseNotesText(info.releaseNotes, version) });
     this.emit("available", version);
   }
 

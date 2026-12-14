@@ -6,6 +6,7 @@ import { accessCard, subscriptionLabel } from "../desktop-core/renderer/access";
 import { accessView } from "../desktop-core/shared/access";
 import { preferredDesktopLocale } from "../desktop-core/shared/locale";
 import { loadingSkeleton } from "../desktop-core/renderer/loading";
+import { releaseNotesMarkup } from "../desktop-core/renderer/releaseNotes";
 import { requiredUpdateDialog } from "../desktop-core/renderer/requiredUpdate";
 import { KeyboardNavigation, patchHtml } from "../desktop-core/renderer/accessibility";
 import { desktopMessages } from "../desktop-core/renderer/locale";
@@ -991,12 +992,11 @@ let updateNewsDismissed = false;
 
 function renderUpdateNews(): string {
   const news = state?.updateNews;
-  if (!news || updateNewsDismissed) return "";
-  return `<section class="card announcement" aria-labelledby="update-news-title">
+  if (!news?.notes?.trim() || updateNewsDismissed) return "";
+  return `<section class="card announcement release-card" aria-labelledby="update-news-title">
     <div class="announcement-copy">
       <h2 class="card-title" id="update-news-title">${copy.update.news} ${escapeHtml(news.version)}</h2>
-      ${news.title ? `<p class="card-caption"><strong>${escapeHtml(news.title)}</strong></p>` : ""}
-      ${news.notes ? `<p class="card-caption">${escapeHtml(news.notes)}</p>` : ""}
+      ${releaseNotesMarkup("news", news.version, news.notes, copy, escapeHtml)}
     </div>
     <button class="button icon-button" id="dismiss-update-news" aria-label="${copy.update.closeNews}">${icon("close")}</button>
   </section>`;
@@ -1010,11 +1010,14 @@ function renderUpdateNotice(): string {
   const label = update.status === "downloaded" ? copy.update.install
     : update.status === "downloading" ? `${copy.update.downloading} ${update.progress ?? 0}%`
     : update.status === "installing" ? copy.update.installing : copy.update.download;
-  const caption = update.status === "downloaded"
-    ? windowsCopy.updateDownloaded
-    : update.releaseNotes ?? windowsCopy.updateHint(state?.appVersion ?? "");
-  return `<section class="announcement card" role="status" aria-labelledby="update-notice-title">
-    <div class="announcement-copy"><h2 class="card-title" id="update-notice-title">${escapeHtml(update.required ? `${copy.update.required} ${update.version}` : update.releaseTitle ?? `${windowsCopy.updateAvailable} ${update.version}`)}</h2><p class="card-caption">${escapeHtml(caption)}</p></div>
+  const notes = releaseNotesMarkup("notice", update.version, update.releaseNotes, copy, escapeHtml);
+  const caption = update.status === "downloaded" ? windowsCopy.updateDownloaded : "";
+  return `<section class="announcement card release-card" role="status" aria-labelledby="update-notice-title">
+    <div class="announcement-copy">
+      <h2 class="card-title" id="update-notice-title">${escapeHtml(update.releaseTitle ?? `${windowsCopy.updateAvailable} ${update.version}`)}</h2>
+      ${notes}
+      ${caption ? `<p class="card-caption">${escapeHtml(caption)}</p>` : ""}
+    </div>
     <div class="announcement-actions"><button class="button primary compact" id="update-notice-button" ${busy ? "disabled aria-busy=\"true\"" : ""}>${icon(update.status === "downloaded" ? "install" : "update")} ${label}</button>${update.status === "available" && !update.required ? `<button class="button icon-button" id="update-notice-dismiss" aria-label="${windowsCopy.updateDismiss}">${icon("close")}</button>` : ""}</div>
   </section>`;
 }
@@ -1476,7 +1479,9 @@ function updateSetting(): string {
   const canDownload = update.status === "available";
   const disabled = ["checking", "downloading", "installing"].includes(update.status);
   const label = canInstall ? copy.settings.install : canDownload ? copy.update.download : update.status === "downloading" ? `${update.progress ?? 0}%` : update.status === "installing" ? copy.update.installing : copy.settings.check;
-  return `<div class="setting-row"><div><div class="setting-name">${copy.settings.updates}</div><div class="setting-help">${escapeHtml(update.message ?? `${copy.settings.currentVersion} ${state.appVersion}`)}</div></div><button class="button compact" id="update-button" ${disabled ? "disabled" : ""}>${icon(canInstall ? "install" : "update")} ${label}</button></div>`;
+  const notes = canDownload && dismissedUpdateVersion() === update.version
+    ? releaseNotesMarkup("settings", update.version, update.releaseNotes, copy, escapeHtml) : "";
+  return `<div class="setting-row"><div><div class="setting-name">${copy.settings.updates}</div><div class="setting-help">${escapeHtml(update.message ?? `${copy.settings.currentVersion} ${state.appVersion}`)}</div>${notes}</div><button class="button compact" id="update-button" ${disabled ? "disabled" : ""}>${icon(canInstall ? "install" : "update")} ${label}</button></div>`;
 }
 
 function renderProcessDialog(): string {

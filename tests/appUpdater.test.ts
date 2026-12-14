@@ -59,6 +59,16 @@ describe("Windows OTA updater", () => {
     systemLanguages.mockReturnValue(["ru-RU"]);
   });
 
+  it("reads only the target version's notes and clears them for a release with no description", () => {
+    const updater = new AppUpdater();
+    updaterMock.emit("update-available", { version: "1.2.8", releaseNotes: [
+      { version: "1.2.7", note: "Old release" }, { version: "1.2.8", note: "  Fixed routing  " },
+    ] });
+    expect(updater.snapshot().releaseNotes).toBe("Fixed routing");
+    updaterMock.emit("update-available", { version: "1.2.9", releaseNotes: "  " });
+    expect(updater.snapshot().releaseNotes).toBeNull();
+  });
+
   it("uses only the configured update mirror when the primary feed is blocked", async () => {
     useEndpointsDocument({
       sequence: 2, apiOrigins: ["https://account.example"], webOrigin: "https://leviknet.org",
@@ -148,7 +158,7 @@ describe("Windows OTA updater", () => {
       sequence: 2, apiOrigins: ["https://api.example"], webOrigin: "https://leviknet.org",
       configUrls: [], desktopReleaseControl: true,
     });
-    const updateInfo = { version: "1.2.8", files: [{ url: "update", sha512: "expected" }] };
+    const updateInfo = { version: "1.2.8", releaseNotes: "Feed text", files: [{ url: "update", sha512: "expected" }] };
     vi.stubGlobal("fetch", vi.fn(async (input: URL | string) => {
       const url = new URL(input);
       if (url.pathname === "/api/desktop/v1/update") return Response.json({
@@ -193,7 +203,7 @@ describe("Windows OTA updater", () => {
     expect(updaterMock.autoUpdater.autoInstallOnAppQuit).toBe(false);
     expect(updaterMock.autoUpdater.setFeedURL).not.toHaveBeenCalled();
 
-    updaterMock.emit("update-available", { version: "1.2.8" });
+    updaterMock.emit("update-available", { version: "1.2.8", releaseNotes: "Improved search" });
     expect(updater.snapshot()).toEqual(expect.objectContaining({ status: "available", version: "1.2.8" }));
 
     updaterMock.autoUpdater.downloadUpdate.mockImplementationOnce(async () => {
@@ -202,7 +212,7 @@ describe("Windows OTA updater", () => {
       return ["update.exe"];
     });
     await updater.download();
-    expect(updater.snapshot()).toEqual(expect.objectContaining({ status: "downloaded", progress: 100 }));
+    expect(updater.snapshot()).toEqual(expect.objectContaining({ status: "downloaded", releaseNotes: "Improved search", progress: 100 }));
 
     const prepare = vi.fn(async () => undefined);
     const beforeQuit = vi.fn();

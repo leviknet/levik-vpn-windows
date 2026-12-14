@@ -82,6 +82,8 @@ import { openRouteProbe, measureRouteCandidates, measuredRouteUsable, type Route
 import type { LiveAutoUpdate } from "./vpn/smartAutoLiveRuntime";
 import { DnsLeakProtection } from "./windows/dnsLeakProtection";
 import { KillSwitchError, WindowsKillSwitch } from "./windows/killSwitch";
+import { bundledReleaseNotes } from "../desktop-core/main/updateNews";
+import { releaseNotesText, releaseSummary } from "../desktop-core/shared/releaseNotes";
 import { AppUpdater } from "./update/appUpdater";
 import { releaseInstallId } from "./update/releaseControl";
 import { normalizeProcessSelection } from "../shared/processes";
@@ -715,7 +717,7 @@ export class AppController extends EventEmitter<AppControllerEvents> {
     const copy = nativeMessages(this.uiLocale()).update;
     this.emit("notify", {
       title: copy.notificationTitle(version),
-      body: copy.notificationBody,
+      body: releaseSummary(this.state.update.releaseNotes) || copy.notificationBody,
       tab: "home",
     });
   }
@@ -1687,9 +1689,9 @@ export class AppController extends EventEmitter<AppControllerEvents> {
       if (!raw) return;
       const value: unknown = JSON.parse(raw);
       if (!value || typeof value !== "object" || !("version" in value) || value.version !== app.getVersion()) return;
-      const title = "title" in value && typeof value.title === "string" ? value.title.slice(0, 256) : null;
-      const notes = "notes" in value && typeof value.notes === "string" ? value.notes.slice(0, 4_096) : null;
-      this.state.updateNews = { version: value.version, title, notes };
+      const title = "title" in value && typeof value.title === "string" ? value.title.trim().slice(0, 256) || null : null;
+      const notes = releaseNotesText("notes" in value ? value.notes : null, value.version) ?? await bundledReleaseNotes();
+      if (notes) this.state.updateNews = { version: value.version, title, notes };
       await this.secureStore.remove("update_news");
     } catch {
       // The app can still start when an old notification cannot be read.

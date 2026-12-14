@@ -27,6 +27,7 @@
     "vitest": "3.2.7"
   },
   "build": {
+    "releaseInfo": { "releaseNotesFile": "dist/release-notes.md" },
     "appId": "com.leviknet.vpn.windows",
     "productName": "Levik VPN",
     "artifactName": "LevikVPN-Windows-${version}-${arch}.${ext}",
