@@ -46,6 +46,8 @@ if ((Get-FileHash $marker -Algorithm SHA256).Hash -ne $expectedMarker) { throw '
 if ($LASTEXITCODE -ne 0) { throw 'Could not prepare missing-service fixture' }
 & "$env:SystemRoot\System32\sc.exe" query LevikVpnNetwork | Out-Null
 if ($LASTEXITCODE -ne 1060) { throw 'Expected an absent Windows service before repair' }
+$diagnosis = & $helper check 2>$null
+if ($LASTEXITCODE -ne 1062 -or $diagnosis -ne 'missing') { throw 'Missing service was not diagnosed by the client helper' }
 foreach ($file in @($application, $helper, (Join-Path $machineRoot 'resources\kill-switch\levik-kill-switch.exe'))) {
     if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { throw 'Incomplete missing-service fixture' }
 }

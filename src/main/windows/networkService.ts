@@ -18,11 +18,16 @@ export function networkServicePath(): string {
   return join(dirname(windowsHelperPath()), "levik-vpn-service.exe");
 }
 
-export function runNetworkService(command: ServiceCommand): Promise<{ exitCode: number; errorText: string }> {
+export function runNetworkService(command: ServiceCommand): Promise<{ exitCode: number; errorText: string; serviceState?: string }> {
   return new Promise((resolve) => {
-    execFile(networkServicePath(), [command], { windowsHide: true, timeout: 23_000, maxBuffer: 4096 }, (error) => {
+    execFile(networkServicePath(), [command], { windowsHide: true, timeout: 23_000, maxBuffer: 4096 }, (error, stdout) => {
       const exitCode = error ? typeof error.code === "number" ? error.code : 1062 : 0;
-      resolve({ exitCode, errorText: exitCode === 1062 ? NETWORK_SERVICE_UNAVAILABLE : "" });
+      const result = { exitCode, errorText: exitCode === 1062 ? NETWORK_SERVICE_UNAVAILABLE : "" };
+      if (command !== "check" || !error) return resolve(result);
+      const label = stdout.trim();
+      const serviceState = error.code === "ENOENT" ? "helper_missing"
+        : /^(?:missing|starting|stopping|running|stopped:W?\d{1,10})$/.test(label) ? label : "unknown";
+      resolve({ ...result, serviceState });
     });
   });
 }

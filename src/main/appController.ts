@@ -560,13 +560,8 @@ export class AppController extends EventEmitter<AppControllerEvents> {
     this.diskLog.write(`Levik VPN ${app.getVersion()} started on Windows ${release()}`);
     const elevation = isProcessElevated();
     const usesService = usesNetworkService();
-    const serviceCheck = usesService ? await runNetworkService("check") : null;
-    const serviceReady = serviceCheck?.exitCode === 0;
-    if (serviceCheck) {
-      this.state.networkService = serviceReady ? "ready" : "unavailable";
-      if (serviceReady) this.diskLog.write("Levik VPN network service ready");
-      else this.diskLog.write(`Levik VPN network service unavailable (code ${serviceCheck.exitCode})`);
-    }
+    const serviceReady = usesService && await this.checkNetworkService();
+    if (usesService) this.state.networkService = serviceReady ? "ready" : "unavailable";
     await this.killSwitch.cleanupLegacyConfig(app.getPath("userData"));
     if (!usesService || serviceReady) await this.dnsLeakProtection.disable();
     this.identity = await this.loadIdentity();
@@ -1057,8 +1052,16 @@ export class AppController extends EventEmitter<AppControllerEvents> {
     return this.state.elevated === false ? NOT_ELEVATED_MESSAGE : null;
   }
 
+  private async checkNetworkService(): Promise<boolean> {
+    const { exitCode, serviceState } = await runNetworkService("check");
+    this.diskLog?.write(exitCode === 0
+      ? "Levik VPN network service ready"
+      : `Levik VPN network service unavailable (code ${exitCode}) ${serviceState ?? "unknown"}`);
+    return exitCode === 0;
+  }
+
   private async networkPermission(): Promise<string | null> {
-    if (this.state.networkService === "unavailable" && (await runNetworkService("check")).exitCode === 0) {
+    if (this.state.networkService === "unavailable" && await this.checkNetworkService()) {
       this.patch({ networkService: "ready", statusDetail: null });
     }
     return this.networkPermissionError();
@@ -1581,7 +1584,7 @@ export class AppController extends EventEmitter<AppControllerEvents> {
       return createSupportNote(["Levik VPN · " + process.platform + " " + this.state.appVersion,
         this.state.status, ...(verdict ? [verdict] : [])].join("\n"));
     }
-    const log = (await this.diskLog?.read(MAX_SUPPORT_NOTE_BYTES)) ?? "";
+    const log = await this.diskLog?.read(MAX_SUPPORT_NOTE_BYTES);
     const report = supportReportText(this.state, { system: `Windows ${release()} (${process.arch})`, now, diagnosis });
     return createSupportNote(supportNoteText(report, log));
   }
@@ -4353,7 +4356,10 @@ export class AppController extends EventEmitter<AppControllerEvents> {
     return {
       get code() { return detailed(); },
       reach: (nextStage, nextCode) => { stage = nextStage; code = nextCode; },
-      fail: () => this.telemetry.record((session) => session.attemptFailed(stage, detailed())),
+      fail: () => {
+        this.diskLog?.write(`Сбой подключения: ${detailed()}`);
+        this.telemetry.record((session) => session.attemptFailed(stage, detailed()));
+      },
     };
   }
 

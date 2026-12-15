@@ -1,5 +1,7 @@
 import * as updateNews from "../src/desktop-core/main/updateNews";
 import * as supportNotes from "../src/main/diagnostics/supportNote";
+import { DiskLog } from "../src/main/diagnostics/diskLog";
+import * as networkService from "../src/main/windows/networkService";
 import { createReplyKey, openReply } from "../src/main/platform/remoteCommands";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AuthChallengeResponse } from "../src/main/api/models";
@@ -1620,9 +1622,35 @@ describe("HotSwitch health and control failure isolation", () => {
 });
 
 describe("support requests and manual disconnect", () => {
+  it("keeps the failed service check in a local report after the service recovers", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "levik-check-history-"));
+    const controller = new AppController();
+    controller["state"].networkService = "unavailable";
+    Reflect.set(controller, "diskLog", new DiskLog(directory));
+    const service = vi.spyOn(networkService, "runNetworkService")
+      .mockResolvedValueOnce({ exitCode: 1062, errorText: "private details", serviceState: "missing" })
+      .mockResolvedValueOnce({ exitCode: 0, errorText: "" });
+    const note = vi.spyOn(supportNotes, "createSupportNote").mockResolvedValue("fixture");
+    try {
+      expect(await controller["networkPermission"]()).toBe(networkService.NETWORK_SERVICE_UNAVAILABLE);
+      expect(await controller["networkPermission"]()).toBeNull();
+      expect(controller.snapshot().networkService).toBe("ready");
+      await controller.createSupportReport(false);
+      await controller.createSupportReport(true);
+      expect(note.mock.calls[0]?.[0]).not.toContain("service_unavailable");
+      expect(note.mock.calls[1]?.[0]).toContain("service_unavailable 1062 missing");
+      expect(note.mock.calls[1]?.[0]).toContain("service_ready");
+      expect(note.mock.calls[1]?.[0]).not.toContain("private details");
+    } finally {
+      note.mockRestore();
+      service.mockRestore();
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+
   it("only sends fixed fields when another device asks for diagnostics", async () => {
     const controller = new AppController();
-    const read = vi.fn(async () => "deliberately omitted log");
+    const read = vi.fn(async () => ({ recent: "deliberately omitted log", events: ["service_unavailable 1062"] }));
     Reflect.set(controller, "diskLog", { read, write: vi.fn() });
     Reflect.set(controller, "addLog", vi.fn());
     Reflect.set(controller, "lastDiagnosis", { at: Date.now(), summary: {
@@ -1643,6 +1671,7 @@ describe("support requests and manual disconnect", () => {
       await controller.createSupportReport(true);
       expect(read).toHaveBeenCalledOnce();
       expect(note.mock.calls[1]?.[0]).toContain("deliberately omitted log");
+      expect(note.mock.calls[1]?.[0]).toContain("service_unavailable 1062");
     } finally { note.mockRestore(); }
   });
 

@@ -134,7 +134,13 @@ func main() {
 	if !ok {
 		os.Exit(87)
 	}
-	os.Exit(send(op))
+	code := send(op)
+	if op == checkService && code != 0 {
+		// The pipe failure alone cannot distinguish a missing service from a
+		// stopped or unreachable one. Only the local app reads this fixed label.
+		fmt.Println(serviceDiagnostic(queryServiceStatus()))
+	}
+	os.Exit(code)
 }
 
 func send(op command) int {
@@ -221,21 +227,49 @@ func isServicePipe(pipe net.Conn) bool {
 	if windows.GetNamedPipeServerProcessId(windows.Handle(handle.Fd()), &pid) != nil {
 		return false
 	}
+	status, err := queryServiceStatus()
+	return err == nil && status.State == svc.Running && status.ProcessId == pid
+}
+
+func queryServiceStatus() (svc.Status, error) {
 	const access = windows.SC_MANAGER_CONNECT
 	manager, err := windows.OpenSCManager(nil, nil, access)
 	if err != nil {
-		return false
+		return svc.Status{}, err
 	}
 	defer windows.CloseServiceHandle(manager)
 	name, _ := windows.UTF16PtrFromString(serviceName)
 	handleService, err := windows.OpenService(manager, name, windows.SERVICE_QUERY_STATUS)
 	if err != nil {
-		return false
+		return svc.Status{}, err
 	}
 	service := mgr.Service{Handle: handleService}
 	defer service.Close()
-	status, err := service.Query()
-	return err == nil && status.State == svc.Running && status.ProcessId == pid
+	return service.Query()
+}
+
+func serviceDiagnostic(status svc.Status, err error) string {
+	if errors.Is(err, windows.ERROR_SERVICE_DOES_NOT_EXIST) {
+		return "missing"
+	}
+	if err != nil {
+		return "unknown"
+	}
+	switch status.State {
+	case svc.Stopped:
+		if status.Win32ExitCode == uint32(windows.ERROR_SERVICE_SPECIFIC_ERROR) {
+			return fmt.Sprintf("stopped:W%d", status.ServiceSpecificExitCode)
+		}
+		return fmt.Sprintf("stopped:%d", status.Win32ExitCode)
+	case svc.Running:
+		return "running"
+	case svc.StartPending:
+		return "starting"
+	case svc.StopPending:
+		return "stopping"
+	default:
+		return "unknown"
+	}
 }
 
 type owner struct {

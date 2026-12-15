@@ -1,8 +1,9 @@
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DiskLog, redactLogLine } from "../src/main/diagnostics/diskLog";
+import { MAX_SUPPORT_NOTE_BYTES, supportNoteText } from "../src/main/diagnostics/supportNote";
 import { classifyCoreLogLine, networkTypeOfInterface, probeErrorCode, protocolOf } from "../src/main/telemetry/codes";
 import { ConnectionTelemetry } from "../src/main/telemetry/connectionTelemetry";
 import { MAX_TIMELINE_EVENTS, SessionRecorder, type TelemetrySessionBody } from "../src/main/telemetry/sessionRecorder";
@@ -282,6 +283,73 @@ describe("ConnectionTelemetry", () => {
 });
 
 describe("DiskLog", () => {
+  it("preserves a service failure through traffic, rotation, restart and successful reconnect", async () => {
+    const time = clock();
+    const log = new DiskLog(directory, () => new Date(time.now()));
+    log.write("Levik VPN network service unavailable (code 1062)");
+    log.write("Снятие защиты: Kill Switch не удалось disable: код 31");
+    log.write("Ошибка подключения до остановки туннеля: core_start_failed");
+    await log.flush();
+    for (let rotation = 0; rotation < 3; rotation++) {
+      for (let i = 0; i < 1200; i++) log.write("обычная запись ".repeat(45));
+      await log.flush();
+    }
+    time.advance(8 * 60 * 60_000);
+    const restarted = new DiskLog(directory, () => new Date(time.now()));
+    restarted.write("Levik VPN network service ready");
+    for (let i = 0; i < 3000; i++) {
+      restarted.write(`2026/10/10 20:02:24.175617 from tcp:127.0.0.1:${i} accepted tcp:example.com:443 [in -> direct]`);
+    }
+    restarted.write("Диагностика: ALL_OK");
+    const note = supportNoteText("Подключено", await restarted.read());
+    expect(note).toContain("2026-10-10T12:00:00.000Z service_unavailable 1062");
+    expect(note).toContain("kill_switch 31");
+    expect(note).toContain("core_start_failed");
+    expect(note).toContain("network service ready");
+    expect(note).toContain("Диагностика: ALL_OK");
+    expect(note).not.toContain(" accepted ");
+    expect(Buffer.byteLength(note)).toBeLessThanOrEqual(MAX_SUPPORT_NOTE_BYTES);
+    expect(await readFile(join(directory, "levik-vpn.log"), "utf8")).not.toContain(" accepted ");
+  });
+
+  it("finds service failures in existing logs before cutting off the newest lines", async () => {
+    const old = "2026-10-10T08:30:00.000Z Levik VPN network service unavailable (code 5)\n";
+    const traffic = "2026-10-10T09:00:00.000Z 2026/10/10 09:00:00.123 from <ip>:53000 accepted //levik-service-api:80 [in -> api]\n";
+    await writeFile(join(directory, "levik-vpn.log.1"), old + traffic.repeat(500));
+    const log = new DiskLog(directory, () => new Date(Date.UTC(2026, 9, 10, 10)));
+    log.write("Диагностика: ALL_OK");
+    const text = supportNoteText("REPORT", await log.read());
+    expect(text).toContain("service_unavailable 5");
+    expect(text).not.toContain("levik-service-api");
+  });
+
+  it("only keeps recent distinct codes and rejects unexpected saved or free-form details", async () => {
+    const time = clock();
+    const log = new DiskLog(directory, () => new Date(time.now()));
+    const filename = join(directory, "levik-vpn.log.events");
+    await writeFile(filename, "2026-10-10T09:00:00.000Z service_unavailable 1062 user@example.com\ninvalid");
+    log.write("Levik VPN network service unavailable (code 1062) missing");
+    log.write("Состояние: error — personal detail");
+    log.write("Сбой подключения: core_start_failed:tun_failed");
+    log.write("Сбой подключения: secret");
+    log.write("Определение интерфейса (Win32): user@example.com");
+    await log.flush();
+    time.advance(60_000);
+    for (let i = 0; i < 50; i++) log.write("Levik VPN network service unavailable (code 1062) stopped:W49");
+    const { events } = await log.read();
+    expect(events).toHaveLength(5);
+    expect(events).toContain("2026-10-10T12:00:00.000Z service_unavailable 1062 missing");
+    expect(events).toContain("2026-10-10T12:01:00.000Z service_unavailable 1062 stopped:W49");
+    expect(events).toContain("2026-10-10T12:00:00.000Z attempt_failed core_start_failed:tun_failed");
+    const stored = await readFile(filename, "utf8");
+    expect(stored).toBe(events.join("\n"));
+    expect(stored).not.toMatch(/secret|personal|example|user/);
+    time.advance(8 * 24 * 60 * 60_000);
+    log.write("Levik VPN network service ready");
+    expect((await log.read()).events).toEqual(["2026-10-18T12:01:00.000Z service_ready"]);
+    expect(await readFile(filename, "utf8")).not.toContain("service_unavailable");
+  });
+
   it("redacts addresses, foreign domains, identifiers and queries", async () => {
     expect(redactLogLine("[Warning] failed to dial tcp:203.0.113.7:443 via example.com for user@mail.ru"))
       .toBe("[Warning] failed to dial tcp:<ip>:443 via <host> for <email>");
@@ -298,7 +366,7 @@ describe("DiskLog", () => {
     for (let index = 0; index < 1_900; index++) log.write(`[Warning] ${"x ".repeat(450)} ${index}`);
     await log.flush();
     for (let index = 0; index < 1_900; index++) log.write(`[Warning] ${"y ".repeat(450)}${index}`);
-    const text = await log.read();
+    const { recent: text } = await log.read();
     expect(text).not.toContain("accepted");
     expect(text.endsWith(`${"y ".repeat(450)}1899\n`)).toBe(true);
     expect(Buffer.byteLength(text)).toBeLessThanOrEqual(1024 * 1024);

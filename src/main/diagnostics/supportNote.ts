@@ -1,9 +1,11 @@
 import { webcrypto } from "node:crypto";
+import type { SupportLog } from "./diskLog";
 
 /** The note site's limit on the plaintext, lib/notes/crypto.ts in levik_vpn_air. */
 export const MAX_SUPPORT_NOTE_BYTES = 12_000;
 export const SUPPORT_NOTE_HOSTS = ["note.leviknet.com", "note.leviknet.org"] as const;
 const LOG_HEADER = "\n=== Recent app log ===\n";
+const EVENTS_HEADER = "\n=== Last occurrence of each VPN event (UTC, 7 days) ===\n";
 const encoder = new TextEncoder();
 
 export interface EncryptedSupportNote {
@@ -51,19 +53,22 @@ export async function encryptSupportNote(plaintext: string, random: RandomBytes 
   };
 }
 
-/** The report followed by the newest whole log lines that still fit in a note. */
-export function supportNoteText(report: string, log: string, maxBytes = MAX_SUPPORT_NOTE_BYTES): string {
-  let budget = maxBytes - Buffer.byteLength(report) - Buffer.byteLength(LOG_HEADER);
-  if (budget <= 0 || !log.trim()) return report;
-  const lines: string[] = [];
-  for (const line of log.trimEnd().split("\n").reverse()) {
-    const size = Buffer.byteLength(line) + 1;
-    if (size > budget) break;
-    lines.push(line);
-    budget -= size;
+/** Reserve space for the compact event history before filling the rest with recent lines. */
+export function supportNoteText(report: string, log: SupportLog | undefined, maxBytes = MAX_SUPPORT_NOTE_BYTES): string {
+  if (!log) return report;
+  for (const [header, entries] of [[EVENTS_HEADER, log.events], [LOG_HEADER, log.recent.trimEnd().split("\n")]] as const) {
+    let budget = maxBytes - Buffer.byteLength(report) - Buffer.byteLength(header);
+    const lines: string[] = [];
+    for (let index = entries.length - 1; index >= 0; index--) {
+      const line = entries[index]!;
+      if (!line) continue;
+      budget -= Buffer.byteLength(line) + 1;
+      if (budget < 0) break;
+      lines.push(line);
+    }
+    if (lines.length) report += header + lines.reverse().join("\n") + "\n";
   }
-  if (!lines.length) return report;
-  return `${report}${LOG_HEADER}${lines.reverse().join("\n")}\n`;
+  return report;
 }
 
 /**

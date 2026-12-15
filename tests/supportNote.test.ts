@@ -31,13 +31,13 @@ describe("support notes", () => {
 
   it("keeps the newest whole log lines within the note limit", () => {
     const log = Array.from({ length: 400 }, (_, index) => `2026-10-10T12:00:00Z подключение ${index + 1}`).join("\n");
-    const text = supportNoteText("REPORT", log);
+    const text = supportNoteText("REPORT", { recent: log, events: [] });
     expect(text.startsWith("REPORT\n=== Recent app log ===\n")).toBe(true);
     expect(text.endsWith("подключение 400\n")).toBe(true);
     expect(text).not.toContain("подключение 1\n");
     expect(Buffer.byteLength(text)).toBeLessThanOrEqual(MAX_SUPPORT_NOTE_BYTES);
-    expect(supportNoteText("REPORT", "  ")).toBe("REPORT");
-    expect(supportNoteText("REPORT", "line", 10)).toBe("REPORT");
+    expect(supportNoteText("REPORT", { recent: "  ", events: [] })).toBe("REPORT");
+    expect(supportNoteText("REPORT", { recent: "line", events: [] }, 10)).toBe("REPORT");
   });
 
   it("posts anonymously and falls back to the second domain", async () => {
