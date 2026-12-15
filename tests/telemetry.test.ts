@@ -287,6 +287,9 @@ describe("DiskLog", () => {
     const time = clock();
     const log = new DiskLog(directory, () => new Date(time.now()));
     log.write("Levik VPN network service unavailable (code 1062)");
+    log.write("kill_switch 31 status launch:5");
+    log.write("kill_switch 31 disable pipe_read");
+    log.write("kill_switch 31 disable private");
     log.write("Снятие защиты: Kill Switch не удалось disable: код 31");
     log.write("Ошибка подключения до остановки туннеля: core_start_failed");
     await log.flush();
@@ -304,6 +307,9 @@ describe("DiskLog", () => {
     const note = supportNoteText("Подключено", await restarted.read());
     expect(note).toContain("2026-10-10T12:00:00.000Z service_unavailable 1062");
     expect(note).toContain("kill_switch 31");
+    expect(note).toContain("kill_switch 31 status launch:5");
+    expect(note).toContain("kill_switch 31 disable pipe_read");
+    expect(note).not.toContain("private");
     expect(note).toContain("core_start_failed");
     expect(note).toContain("network service ready");
     expect(note).toContain("Диагностика: ALL_OK");

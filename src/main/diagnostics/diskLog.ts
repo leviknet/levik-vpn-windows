@@ -10,7 +10,7 @@ const ACCESS_LINE = /\bfrom \S+ accepted \S+/;
 const TIMED_LINE = /^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z) (.+)$/;
 const EVENT_CODES = [
   /^service_unavailable -?\d{1,10}(?: (?:missing|helper_missing|starting|stopping|running|stopped:W?\d{1,10}|unknown))?$/,
-  /^kill_switch -?\d{1,10}$/,
+  /^kill_switch -?\d{1,10}(?: (?:status|enable|disable|allow-tunnel) (?:(?:launch|wait):\d{1,10}|timeout|service_timeout|exit|pipe_deadline|pipe_write|pipe_read|unknown))?$/,
   /^(?:startup_failed|service_ready|connected|interface_unavailable|connection_error)$/,
   /^attempt_failed (?:helper_failed|config_invalid|core_start_failed|timeout|refused|reset|dns|tls|http_\d{1,3}|no_vpn_network|other)(?::(?:port_unavailable|tun_failed|core_start|core_panic))?$/,
 ];
@@ -42,6 +42,7 @@ export interface SupportLog {
 // Keep only fixed codes in the longer-lived history, never raw log details.
 // Recognize the previous client's messages too, including rotated logs.
 function diagnosticEvent(line: string): string | undefined {
+  if (line.startsWith("kill_switch ")) return line;
   const service = /^Levik VPN network service unavailable \(code (-?\d{1,10})\)(.*)$/.exec(line);
   if (service) return "service_unavailable " + service[1] + service[2];
   if (line === "Levik VPN network service ready") return "service_ready";

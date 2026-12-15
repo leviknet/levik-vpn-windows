@@ -144,6 +144,13 @@ func main() {
 }
 
 func send(op command) int {
+	guard := op >= guardStatus && op <= guardDisable
+	pipeFailure := func(stage string) int {
+		if guard {
+			fmt.Println(stage)
+		}
+		return 31
+	}
 	var payload []byte
 	if op == startCore {
 		var err error
@@ -165,13 +172,13 @@ func send(op command) int {
 		return 5
 	}
 	if err := pipe.SetDeadline(time.Now().Add(20 * time.Second)); err != nil {
-		return 31
+		return pipeFailure("pipe_deadline")
 	}
 	var header [5]byte
 	header[0] = byte(op)
 	binary.LittleEndian.PutUint32(header[1:], uint32(len(payload)))
 	if _, err := pipe.Write(header[:]); err != nil {
-		return 31
+		return pipeFailure("pipe_write")
 	}
 	if len(payload) > 0 {
 		_, err := pipe.Write(payload)
@@ -182,9 +189,12 @@ func send(op command) int {
 	}
 	var status [4]byte
 	if _, err := io.ReadFull(pipe, status[:]); err != nil {
-		return 31
+		return pipeFailure("pipe_read")
 	}
 	code := int(binary.LittleEndian.Uint32(status[:]))
+	if guard && (code == 31 || code == 1) {
+		fmt.Println(guardDiagnostic(pipe))
+	}
 	if code == 0 && op == startCore {
 		if pipe.SetDeadline(time.Time{}) != nil {
 			return 31
@@ -517,7 +527,7 @@ func (b *broker) handle(ctx context.Context, pipe net.Conn) {
 		_ = reply(pipe, 170) // ERROR_BUSY
 		return
 	}
-	var code uint32
+	var result guardResult
 	switch op {
 	case stopCore:
 		if b.cancelCore != nil {
@@ -525,23 +535,23 @@ func (b *broker) handle(ctx context.Context, pipe net.Conn) {
 			<-b.coreDone
 		}
 	case guardStatus:
-		code = b.guard("status")
+		result = b.runGuard("status")
 	case guardEnable:
-		code = b.guard("enable", b.files.gui, b.files.core, b.files.tuic, b.files.trustTunnel)
+		result = b.runGuard("enable", b.files.gui, b.files.core, b.files.tuic, b.files.trustTunnel)
 	case guardAllowTunnel:
-		code = b.guard("allow-tunnel", "LevikVPN", "10.89.0.1")
+		result = b.runGuard("allow-tunnel", "LevikVPN", "10.89.0.1")
 	case guardDisable:
-		code = b.guard("disable")
+		result = b.runGuard("disable")
 	case dnsEnable:
 		if setDNSPolicy() != nil {
-			code = 31
+			result.code = 31
 		}
 	case dnsDisable:
 		if restoreDNSPolicy() != nil {
-			code = 31
+			result.code = 31
 		}
 	}
-	_ = reply(pipe, code)
+	_ = writeAll(pipe, result.response())
 }
 
 func (b *broker) claim(caller owner) bool {
@@ -574,17 +584,15 @@ func (b *broker) cleanNetwork() error {
 }
 
 func (b *broker) guard(arguments ...string) uint32 {
+	return b.runGuard(arguments...).code
+}
+
+func (b *broker) runGuard(arguments ...string) guardResult {
 	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 	defer cancel()
 	cmd := installedCommand(ctx, b.files.helper, arguments...)
-	if err := cmd.Run(); err != nil {
-		var failed *exec.ExitError
-		if errors.As(err, &failed) && failed.ExitCode() > 0 {
-			return uint32(failed.ExitCode())
-		}
-		return 31
-	}
-	return 0
+	err := cmd.Run()
+	return classifyGuardResult(err, ctx.Err(), cmd.Process != nil)
 }
 
 func installedCommand(ctx context.Context, executable string, arguments ...string) *exec.Cmd {

@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { WindowsKillSwitch } from "../src/main/windows/killSwitch";
 import type { KillSwitchCommandRunner } from "../src/main/windows/killSwitch";
+import { guardDiagnostic } from "../src/main/windows/networkService";
 
 vi.mock("electron", () => ({ app: { isPackaged: false } }));
 
@@ -15,6 +16,39 @@ function recordingRunner(
 }
 
 describe("Windows Kill Switch lifecycle", () => {
+  it.each([
+    ["launch:2", "не нашла файл"],
+    ["launch:5", "отказала в доступе"],
+    ["wait:6", "получить результат"],
+    ["exit", "вернул ошибку"],
+    ["timeout", "время ожидания"],
+    ["pipe_read", "Связь со службой"],
+  ])("diagnoses status error 31 (%s) without treating it as disabled", async (detail, message) => {
+    const onDiagnostic = vi.fn();
+    const policy = new WindowsKillSwitch(() => "xray.exe", {
+      platform: "win32", helperExecutablePath: "helper.exe", onDiagnostic,
+      run: async () => ({ exitCode: 31, errorText: "private details", guardDetail: guardDiagnostic(detail + "\r\n") }),
+    });
+    await expect(policy.recover()).rejects.toMatchObject({ exitCode: 31, message: expect.stringContaining(message) });
+    expect(onDiagnostic).toHaveBeenCalledWith(`kill_switch 31 status ${detail}`);
+  });
+
+  it("keeps the first diagnostic after a successful cleanup retry", async () => {
+    const onDiagnostic = vi.fn();
+    const run = vi.fn<KillSwitchCommandRunner>()
+      .mockResolvedValueOnce({ exitCode: 31, errorText: "", guardDetail: "pipe_write" })
+      .mockResolvedValueOnce({ exitCode: 0, errorText: "" });
+    const policy = new WindowsKillSwitch(() => "xray.exe", {
+      platform: "win32", helperExecutablePath: "helper.exe", run, onDiagnostic,
+    });
+    await policy.disable({ tunnelStopped: true });
+    expect(onDiagnostic).toHaveBeenCalledExactlyOnceWith("kill_switch 31 disable pipe_write");
+  });
+
+  it.each(["", "launch:5\nuser@example.com", "launch:12345678901", "exit private", "C:\\Users\\test"])(
+    "discards invalid helper output %j", (output) => expect(guardDiagnostic(output)).toBe("unknown"),
+  );
+
   it("retries a transient service failure once after the tunnel has stopped", async () => {
     const commands: string[][] = [];
     const policy = new WindowsKillSwitch(() => "xray.exe", {

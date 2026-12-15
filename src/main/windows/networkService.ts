@@ -10,6 +10,19 @@ export const NETWORK_SERVICE_UNAVAILABLE = "Служба Levik VPN недост�
 
 type ServiceCommand = "check" | "core-stop" | "guard-status" | "guard-enable" | "guard-allow-tunnel" | "guard-disable" | "dns-enable" | "dns-disable";
 
+export interface ServiceResult {
+  exitCode: number;
+  errorText: string;
+  serviceState?: string;
+  guardDetail?: string;
+}
+
+/** Ignore all free-form output, including command lines and Windows paths. */
+export function guardDiagnostic(stdout: string): string {
+  const label = stdout.trim();
+  return /^(?:(?:launch|wait):\d{1,10}|timeout|exit|pipe_deadline|pipe_write|pipe_read)$/.test(label) ? label : "unknown";
+}
+
 export function usesNetworkService(): boolean {
   return process.platform === "win32" && app.isPackaged;
 }
@@ -18,12 +31,17 @@ export function networkServicePath(): string {
   return join(dirname(windowsHelperPath()), "levik-vpn-service.exe");
 }
 
-export function runNetworkService(command: ServiceCommand): Promise<{ exitCode: number; errorText: string; serviceState?: string }> {
+export function runNetworkService(command: ServiceCommand): Promise<ServiceResult> {
   return new Promise((resolve) => {
     execFile(networkServicePath(), [command], { windowsHide: true, timeout: 23_000, maxBuffer: 4096 }, (error, stdout) => {
       const exitCode = error ? typeof error.code === "number" ? error.code : 1062 : 0;
       const result = { exitCode, errorText: exitCode === 1062 ? NETWORK_SERVICE_UNAVAILABLE : "" };
-      if (command !== "check" || !error) return resolve(result);
+      if (!error) return resolve(result);
+      if (command.startsWith("guard-")) {
+        if (error.killed) return resolve({ ...result, guardDetail: "service_timeout" });
+        if (exitCode === 31 || exitCode === 1) return resolve({ ...result, guardDetail: guardDiagnostic(stdout) });
+      }
+      if (command !== "check") return resolve(result);
       const label = stdout.trim();
       const serviceState = error.code === "ENOENT" ? "helper_missing"
         : /^(?:missing|starting|stopping|running|stopped:W?\d{1,10})$/.test(label) ? label : "unknown";

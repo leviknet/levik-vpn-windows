@@ -312,6 +312,7 @@ export class AppController extends EventEmitter<AppControllerEvents> {
     disable: () => updateWindowsDnsPolicy(false),
   } : undefined);
   private readonly killSwitch = new WindowsKillSwitch(() => this.xray.executablePath(), {
+    onDiagnostic: (event) => this.diskLog?.write(event),
     tuicExecutablePath: () => this.xray.tuicExecutablePath(),
     trustTunnelExecutablePath: () => this.xray.trustTunnelExecutablePath(),
   });

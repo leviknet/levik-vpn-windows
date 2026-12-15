@@ -1,12 +1,7 @@
 import { execFile } from "node:child_process";
 import { TUNNEL_GATEWAY_V4 } from "../vpn/xrayConfig";
 import { windowsHelperPath } from "./helperPath";
-import { runNetworkService, usesNetworkService } from "./networkService";
-
-interface HelperResult {
-  exitCode: number;
-  errorText: string;
-}
+import { runNetworkService, usesNetworkService, type ServiceResult as HelperResult } from "./networkService";
 
 /** A failed helper command; telemetry reports its Windows error code. */
 export class KillSwitchError extends Error {
@@ -26,6 +21,7 @@ interface WindowsKillSwitchOptions {
   tuicExecutablePath?: () => string;
   trustTunnelExecutablePath?: () => string | undefined;
   run?: KillSwitchCommandRunner;
+  onDiagnostic?: (event: string) => void;
 }
 
 // 40 × 250 ms: a slow machine (or an antivirus scanning each helper run) needs longer than 5 s.
@@ -48,7 +44,7 @@ export class WindowsKillSwitch {
     this.platform = options.platform ?? process.platform;
     this.appExecutablePath = options.appExecutablePath ?? process.execPath;
     this.helperExecutablePath = options.helperExecutablePath ?? windowsHelperPath();
-    this.run = options.run ?? ((arguments_) => {
+    const run: KillSwitchCommandRunner = options.run ?? ((arguments_) => {
       if (usesNetworkService()) {
         switch (arguments_[0]) {
           case "enable": return runNetworkService("guard-enable");
@@ -59,6 +55,12 @@ export class WindowsKillSwitch {
       }
       return runHelper(this.helperExecutablePath, arguments_);
     });
+    this.run = async (args) => {
+      const result = await run(args);
+      // Record each failure before any retry can replace its cause.
+      if (result.guardDetail) options.onDiagnostic?.(`kill_switch ${result.exitCode} ${args[0]} ${result.guardDetail}`);
+      return result;
+    };
     this.tuicExecutablePath = options.tuicExecutablePath;
     this.trustTunnelExecutablePath = options.trustTunnelExecutablePath;
   }
@@ -134,9 +136,6 @@ export class WindowsKillSwitch {
         await new Promise<void>((resolve) => setTimeout(resolve, 250));
         result = await this.run(["disable"]);
       }
-      if (result.exitCode === 31) {
-        throw new KillSwitchError("Не удалось снять блокировку Kill Switch (код 31). Перезагрузите компьютер и попробуйте снова.", 31);
-      }
       this.assertSuccessful(result, "disable");
       this.active = false;
     });
@@ -165,6 +164,21 @@ export class WindowsKillSwitch {
 
   private assertSuccessful(result: HelperResult, operation: string): void {
     if (result.exitCode === 0) return;
+    if (result.exitCode === 31 || result.guardDetail === "timeout" || result.guardDetail === "service_timeout") {
+      const action = operation === "disable" ? "снять блокировку Kill Switch"
+        : operation === "enable" ? "включить Kill Switch"
+        : operation === "allow-tunnel" ? "разрешить туннель в Kill Switch" : "проверить состояние Kill Switch";
+      const detail = result.guardDetail;
+      const reason = detail === "launch:2" || detail === "launch:3" ? "Windows не нашла файл компонента защиты."
+        : detail === "launch:5" ? "Windows отказала в доступе при запуске компонента защиты."
+        : detail?.startsWith("launch:") ? "Windows не смогла запустить компонент защиты."
+        : detail?.startsWith("wait:") ? "Не удалось получить результат работы компонента защиты."
+        : detail === "timeout" || detail === "service_timeout" ? "Истекло время ожидания ответа."
+        : detail?.startsWith("pipe_") ? "Связь со службой VPN прервалась."
+        : detail === "exit" ? "Компонент защиты вернул ошибку." : "";
+      throw new KillSwitchError([`Не удалось ${action} (код ${result.exitCode}).`, reason,
+        "Сообщите поддержке текст ошибки и время сбоя."].filter(Boolean).join(" "), result.exitCode);
+    }
     throw new KillSwitchError(`Kill Switch не удалось ${operation}: ${result.errorText || `код ${result.exitCode}`}`, result.exitCode);
   }
 }
