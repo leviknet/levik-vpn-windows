@@ -39,6 +39,7 @@ interface XrayEvents {
 export class XrayManager extends EventEmitter<XrayEvents> {
   readonly serviceRoutes = new ServiceRouteSession((status) => this.emit("serviceRoutes", status));
   private process: ChildProcessWithoutNullStreams | null = null;
+  private lastExitAt = 0;
   private readonly stopping = new WeakSet<ChildProcess>();
   private statsTimer: ReturnType<typeof setInterval> | null = null;
   private statsQueryRunning: ChildProcess | null = null;
@@ -240,6 +241,8 @@ export class XrayManager extends EventEmitter<XrayEvents> {
       await this.validate(configInput);
       for (let attempt = 1; ; attempt++) {
         try {
+          await waitForTunRelease(this.lastExitAt, shouldContinue);
+          if (!shouldContinue()) throw new Error("Запуск VPN отменён");
           await this.launch(configInput);
           break;
         } catch (error) {
@@ -286,6 +289,7 @@ export class XrayManager extends EventEmitter<XrayEvents> {
       this.serviceRoutes.stop();
       const expected = this.stopping.has(child);
       this.process = null;
+      this.lastExitAt = Date.now();
       this.emit("exit", code, expected);
     });
     try {
@@ -478,6 +482,22 @@ export class XrayManager extends EventEmitter<XrayEvents> {
     } finally {
       if (this.statsQueryRunning === child) this.statsQueryRunning = null;
     }
+  }
+}
+
+// Process exit precedes Windows removing the adapter. A short grace period
+// covers the driver cleanup even after its IP addresses have disappeared.
+// Never delete adapters or wait indefinitely on a stale Windows entry.
+export async function waitForTunRelease(lastExitAt: number, current: () => boolean,
+  present = () => Boolean(networkInterfaces().LevikVPN?.length)): Promise<void> {
+  if (!lastExitAt) return;
+  for (let poll = 0; poll < 20 && current(); poll++) {
+    const elapsed = Date.now() - lastExitAt;
+    if (elapsed >= 2_000) return;
+    if (elapsed >= 250) {
+      try { if (!present()) return; } catch { return; }
+    }
+    await delay(100);
   }
 }
 

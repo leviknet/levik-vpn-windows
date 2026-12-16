@@ -6,6 +6,7 @@ vi.mock("node:tls", () => ({ connect: vi.fn() }));
 
 import { request } from "node:http";
 import { connect } from "node:tls";
+import { probeServiceRoute } from "../src/main/vpn/serviceRouteTransport";
 import { isTunnelHealthy } from "../src/main/vpn/tunnelHealth";
 
 class FakeSocket extends EventEmitter {
@@ -47,6 +48,26 @@ describe("VPN end-to-end health probe", () => {
   afterEach(() => {
     vi.clearAllTimers();
     vi.useRealTimers();
+  });
+
+  it("reports only fixed service-route codes when both targets fail", async () => {
+    const failed = vi.fn();
+    const result = probeServiceRoute(47200, { port: 47200, user: "levik-service", password: "a".repeat(48) }, failed);
+    establishProxy(0, 407);
+    await vi.advanceTimersByTimeAsync(4_501);
+    expect(await result).toBe(false);
+    expect(failed).toHaveBeenCalledWith(["http_407", "timeout"]);
+  });
+
+  it("suppresses a single target failure when the other TLS probe succeeds", async () => {
+    const failed = vi.fn();
+    const result = probeServiceRoute(47200, { port: 47200, user: "levik-service", password: "a".repeat(48) }, failed);
+    requests[0]!.emit("error", Object.assign(new Error("private diagnostic"), { code: "ECONNRESET" }));
+    await Promise.resolve();
+    establishProxy(1);
+    tlsSockets[0]!.emit("secureConnect");
+    expect(await result).toBe(true);
+    expect(failed).not.toHaveBeenCalled();
   });
 
   it("requires verified TLS through the loopback proxy, not just CONNECT acceptance", async () => {

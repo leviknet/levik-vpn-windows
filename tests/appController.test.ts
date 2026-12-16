@@ -669,7 +669,7 @@ describe("AppController tunnel recovery", () => {
     expect(killSwitch.disable).not.toHaveBeenCalled();
     expect(dns.disable).not.toHaveBeenCalled();
     expect(controller.snapshot()).toMatchObject({
-      status: "error", busy: false, sessionStartedAt: null, settings: { killSwitch: true },
+      status: "reconnecting", busy: false, settings: { killSwitch: true },
     });
     expect(controller.snapshot().statusDetail).toBeTruthy();
 
@@ -693,7 +693,10 @@ describe("AppController tunnel recovery", () => {
     await expect(controller.updateSettings({ killSwitch: false })).rejects.toThrow("подтвердить доступ");
     expect(killSwitch.isActive()).toBe(false);
     expect(dns.disable).toHaveBeenCalledOnce();
-    expect(controller.snapshot()).toMatchObject({ status: "error", settings: { killSwitch: false } });
+    expect(controller.snapshot()).toMatchObject({ status: "reconnecting", settings: { killSwitch: false } });
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(controller.snapshot().status).toBe("connected");
+    expect(killSwitch.isActive()).toBe(false);
   });
 
   it("requires actual VPN traffic before reporting connected", async () => {
@@ -703,6 +706,169 @@ describe("AppController tunnel recovery", () => {
     expect(xray.isRunning()).toBe(false);
     expect(killSwitch.disable).toHaveBeenCalledOnce();
     expect(controller.snapshot().status).toBe("error");
+  });
+
+  it.each(["disconnect", "pause", "disabled"] as const)("respects %s across a failed replacement", async (action) => {
+    const { controller, xray, second } = tunnelController();
+    await controller.updateSettings({ automaticServer: false, autoReconnect: action !== "disabled" });
+    await controller.connect();
+    if (action === "pause") {
+      const pending = controller.pauseVpn(15);
+      await pending;
+      await controller.restoreAfterSystemResume();
+    } else {
+      xray.start.mockRejectedValueOnce(new Error("startup failed"));
+      await expect(controller.selectServer(second.id)).rejects.toThrow();
+      if (action === "disconnect") await controller.disconnect();
+    }
+    const starts = xray.start.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(xray.start).toHaveBeenCalledTimes(starts);
+    expect(controller.snapshot().status).toBe(action === "disabled" ? "error" : "disconnected");
+  });
+
+  it("does not revive an expired subscription during backoff", async () => {
+    const { controller, xray } = tunnelController();
+    await controller.connect();
+    exited(controller);
+    Reflect.set(controller, "profile", { ...Reflect.get(controller, "profile"), subscriptionExpiresAt: new Date(0).toISOString() });
+    await vi.advanceTimersByTimeAsync(35_000);
+    expect(xray.start).toHaveBeenCalledOnce();
+    expect(controller.snapshot().status).toBe("error");
+  });
+
+  it("cannot revive a different subscription after a failed switch", async () => {
+    const { controller, xray, second } = tunnelController();
+    await controller.connect();
+    xray.start.mockRejectedValueOnce(new Error("startup failed"));
+    await expect(controller.selectServer(second.id)).rejects.toThrow();
+    Reflect.set(Reflect.get(controller, "state"), "selectedSubscriptionId", "another");
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(xray.start).toHaveBeenCalledTimes(2);
+    expect(controller.snapshot().status).toBe("error");
+  });
+
+  it("bounds the wait for an unrecognized adapter", async () => {
+    const { controller, xray } = tunnelController();
+    const key = vi.spyOn(Reflect.get(controller, "protocolHistory"), "networkKey").mockReturnValue("wifi");
+    await controller.connect();
+    exited(controller);
+    key.mockReturnValue(null);
+    Reflect.apply(Reflect.get(controller, "monitorTunnel"), controller, []);
+    await vi.advanceTimersByTimeAsync(29_000);
+    expect(xray.start).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(controller.snapshot().status).toBe("connected");
+    expect(xray.start).toHaveBeenCalledTimes(2);
+  });
+
+  it("detects repeated fast failures within ten seconds while ignoring a single missed check", async () => {
+    const { controller } = tunnelController();
+    await controller.connect();
+    vi.mocked(isTunnelHealthy).mockResolvedValue(false);
+    const timer = setInterval(() => Reflect.apply(Reflect.get(controller, "monitorTunnel"), controller, []), 2_500);
+    await vi.advanceTimersByTimeAsync(9_999);
+    expect(controller.snapshot().status).toBe("connected");
+    await vi.advanceTimersByTimeAsync(1);
+    expect(controller.snapshot().status).toBe("reconnecting");
+    clearInterval(timer);
+    await controller.disconnect();
+  });
+
+  it("waits for the network to return without tearing down a healthy Wi-Fi tunnel", async () => {
+    const { controller, xray } = tunnelController();
+    const history = Reflect.get(controller, "protocolHistory");
+    const key = vi.spyOn(history, "networkKey").mockReturnValue("wifi");
+    await controller.connect();
+    vi.mocked(isTunnelHealthy).mockClear();
+    const tick = () => Reflect.apply(Reflect.get(controller, "monitorTunnel"), controller, []);
+    key.mockReturnValue(null);
+    for (let i = 0; i < 4; i++) tick();
+    expect(isTunnelHealthy).not.toHaveBeenCalled();
+    key.mockReturnValue("ethernet");
+    tick();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(isTunnelHealthy).toHaveBeenCalledOnce();
+    expect(xray.stop).not.toHaveBeenCalled();
+    expect(controller.snapshot().status).toBe("connected");
+  });
+
+  it("expedites one pending retry after network return and cancels it on OFF", async () => {
+    const { controller, xray } = tunnelController();
+    const key = vi.spyOn(Reflect.get(controller, "protocolHistory"), "networkKey").mockReturnValue("wifi");
+    await controller.connect();
+    exited(controller);
+    const tick = () => Reflect.apply(Reflect.get(controller, "monitorTunnel"), controller, []);
+    key.mockReturnValue(null);
+    tick();
+    await vi.advanceTimersByTimeAsync(12_000);
+    expect(xray.start).toHaveBeenCalledOnce();
+    key.mockReturnValue("new-network");
+    tick();
+    await vi.advanceTimersByTimeAsync(300);
+    expect(xray.start).toHaveBeenCalledTimes(2);
+    expect(controller.snapshot().status).toBe("connected");
+    exited(controller);
+    key.mockReturnValue("office");
+    tick();
+    await controller.disconnect();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(xray.start).toHaveBeenCalledTimes(2);
+  });
+
+  it("rechecks a single failed probe after wake without restarting a healthy tunnel", async () => {
+    const { controller, xray } = tunnelController();
+    await controller.connect();
+    controller.recordPowerEvent("suspend");
+    await checkTunnel(controller, true);
+    controller.recordPowerEvent("resume");
+    vi.mocked(isTunnelHealthy).mockResolvedValueOnce(false);
+    const resuming = controller.restoreAfterSystemResume();
+    await vi.advanceTimersByTimeAsync(1_500);
+    await resuming;
+    await checkTunnel(controller);
+    expect(xray.stop).not.toHaveBeenCalled();
+    expect(controller.snapshot().status).toBe("connected");
+  });
+
+  it("retries a failed switch on the chosen manual server, retaining WFP", async () => {
+    const { controller, xray, killSwitch, second } = tunnelController();
+    await controller.updateSettings({ automaticServer: false });
+    await controller.connect();
+    vi.mocked(isTunnelHealthy).mockResolvedValueOnce(false);
+    await expect(controller.selectServer(second.id)).rejects.toThrow();
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(controller.snapshot()).toMatchObject({ status: "connected", selectedServerId: second.id });
+    expect(xray.isRunning()).toBe(true);
+    expect(killSwitch.disable).not.toHaveBeenCalled();
+  });
+
+  it("restores the previous allowed automatic route when the replacement core fails", async () => {
+    const { controller, xray, first, second } = tunnelController();
+    await controller.connect();
+    xray.start.mockRejectedValueOnce(new Error("startup failed"));
+    await expect(controller.selectServer(second.id)).rejects.toThrow();
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(controller.snapshot()).toMatchObject({ status: "connected", selectedServerId: first.id });
+  });
+
+  it("rebuilds the tunnel with the new settings when their first activation fails", async () => {
+    const { controller, xray } = tunnelController();
+    await controller.connect();
+    xray.start.mockRejectedValueOnce(new Error("startup failed"));
+    await expect(controller.updateSettings({ routingMode: "bypassRu" })).rejects.toThrow();
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(controller.snapshot()).toMatchObject({ status: "connected", settings: { routingMode: "bypassRu" } });
+    expect(xray.start).toHaveBeenCalledTimes(3);
+  });
+
+  it("does not restart a working tunnel for a failed local stats request", async () => {
+    const { controller, xray } = tunnelController();
+    await controller.connect();
+    xray.isHealthy.mockResolvedValue(false);
+    for (let n = 0; n < 4; n++) await checkTunnel(controller);
+    expect(controller.snapshot().status).toBe("connected");
+    expect(xray.stop).not.toHaveBeenCalled();
   });
 
   it("restores directly to a real VPN and keeps WFP enabled throughout", async () => {
@@ -1005,6 +1171,9 @@ describe("AppController tunnel recovery", () => {
     const resumed = controller.restoreAfterSystemResume();
     await vi.advanceTimersByTimeAsync(1_500);
     await resumed;
+    expect(controller.snapshot().status).toBe("connected");
+    await checkTunnel(controller);
+    await checkTunnel(controller);
     expect(controller.snapshot().status).toBe("reconnecting");
   });
 });
@@ -1068,6 +1237,38 @@ describe("AppController connection telemetry", () => {
     expect(body.timeline[6]).toMatchObject({ node: second.name, cause: "failover" });
   });
 
+  it("keeps the failed replacement and verified rollback in the same telemetry session", async () => {
+    const { controller, xray, second } = tunnelController();
+    const current = await withTelemetry(controller);
+    await controller.connect();
+    const session = current();
+    xray.start.mockRejectedValueOnce(new Error("startup failed"));
+    await expect(controller.selectServer(second.id)).rejects.toThrow();
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(current()).toBe(session);
+    expect(session?.snapshot().timeline.slice(-4)).toMatchObject([
+      { e: "attempt_failed", stage: "core" }, { e: "recovery", action: "rollback" },
+      { e: "attempt", cause: "rollback" }, { e: "connected" },
+    ]);
+    await controller.disconnect();
+  });
+
+  it("keeps internal core retries separate from a later verification failure", async () => {
+    const { controller, xray, second } = tunnelController();
+    await controller.updateSettings({ automaticServer: false });
+    const current = await withTelemetry(controller);
+    await controller.connect();
+    const original = xray.start.getMockImplementation()!;
+    xray.start.mockImplementationOnce(async (config) => {
+      Reflect.apply(Reflect.get(controller, "handleCoreLog"), controller, ["Failed to start: main: transient"]);
+      await original(config);
+    });
+    vi.mocked(isTunnelHealthy).mockImplementationOnce(async (options) => { options?.onFailure?.(["reset"]); return false; });
+    await expect(controller.selectServer(second.id)).rejects.toThrow();
+    expect(current()?.snapshot().timeline.at(-1)).toMatchObject({ e: "attempt_failed", stage: "verify", code: "reset" });
+    await controller.disconnect();
+  });
+
   it("ends a failed first attempt with the stage that failed", async () => {
     const { controller, xray } = tunnelController();
     const current = await withTelemetry(controller);
@@ -1118,7 +1319,7 @@ describe("AppController connection telemetry", () => {
       serverLatencies: { [tcp.id]: 30 }, settings: { ...state.settings, automaticServer: false },
     });
     Reflect.set(controller, "reconnectAttempts", 2);
-    Reflect.apply(Reflect.get(controller, "suggestServerOutsideUdp"), controller, []);
+    Reflect.apply(Reflect.get(controller, "suggestAlternativeServer"), controller, []);
     expect(controller.snapshot().statusDetail).toContain("блокирует UDP");
     expect(controller.snapshot().statusDetail).toContain("Prime");
     expect(controller.snapshot().selectedServerId).toBe(udp.id);
@@ -1574,10 +1775,22 @@ describe("HotSwitch health and control failure isolation", () => {
   it.each([true, false])("recovers genuinely failed data even when the control API replies (service policy=%s)", async (active) => {
     const { controller, data, recover, xray } = await controlledHealth(active);
     xray.isHealthy.mockResolvedValue(true); data.mockResolvedValue(false);
+    vi.mocked(isTunnelHealthy).mockResolvedValueOnce(false);
     await checkTunnel(controller); await checkTunnel(controller);
     expect(recover).not.toHaveBeenCalled();
     await checkTunnel(controller);
     expect(recover).toHaveBeenCalledOnce(); expect(data).toHaveBeenCalledTimes(3);
+  });
+
+  it("keeps the active VPN when fixed IPs fail but TLS through the installed main still works", async () => {
+    const { controller, data, recover, xray } = await controlledHealth(true);
+    xray.isHealthy.mockResolvedValue(true);
+    data.mockResolvedValue(false);
+    vi.mocked(isTunnelHealthy).mockResolvedValueOnce(true);
+    for (let i = 0; i < 3; i++) await checkTunnel(controller);
+    expect(data).toHaveBeenCalledTimes(3);
+    expect(recover).not.toHaveBeenCalled();
+    expect(xray.stop).not.toHaveBeenCalled();
   });
 
   it("does not infer an uncertain live route from the last acknowledged target, but still detects core death", async () => {
@@ -1589,6 +1802,19 @@ describe("HotSwitch health and control failure isolation", () => {
     expect(controller.snapshot().statusDetail).toContain("маршрут не подтверждён");
     await xray.stop(); await checkTunnel(controller, true);
     expect(recover).toHaveBeenCalledOnce();
+  });
+
+  it.each([true, false])("bounds uncertain routing and tries a live repair first (success=%s)", async (success) => {
+    const { controller, routes, data, recover } = await controlledHealth(true);
+    routes.mainSelectionCertain = false;
+    routes.setAutomaticEnabled.mockImplementationOnce(async () => { routes.mainSelectionCertain = success; return success; });
+    await checkTunnel(controller);
+    expect(routes.setAutomaticEnabled).not.toHaveBeenCalled();
+    Reflect.set(controller, "uncertainSince", Date.now() - 15_001);
+    await checkTunnel(controller);
+    expect(routes.setAutomaticEnabled).toHaveBeenCalledWith(false);
+    expect(recover).toHaveBeenCalledTimes(success ? 0 : 1);
+    expect(data).toHaveBeenCalledTimes(success ? 1 : 0);
   });
 
   it("defers health work to an in-flight manual selection while preserving dead-core recovery", async () => {

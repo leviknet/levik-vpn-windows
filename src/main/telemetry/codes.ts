@@ -7,7 +7,16 @@ export type ProtocolName =
 
 export { probeErrorCode } from "../../desktop-core/main/telemetry/probeErrorCode";
 
-export { classifyCoreLogLine } from "../../desktop-core/main/telemetry/coreLog";
+import { classifyCoreLogLine as classifyCoreLine } from "../../desktop-core/main/telemetry/coreLog";
+
+// Wintun can report a duplicate inbound without naming the adapter.
+export function classifyCoreLogLine(line: string): string | null {
+  const code = classifyCoreLine(line);
+  if (code === "core_start" && /failed to start inbound handler.*(?:already exists|0x000000b7|0xc0000035)/i.test(line)) {
+    return "inbound_conflict";
+  }
+  return code;
+}
 
 /** Adapter names are localized and user-editable, so this is a best guess. */
 export function networkTypeOfInterface(name: string | null): "wifi" | "cellular" | "ethernet" | "unknown" {

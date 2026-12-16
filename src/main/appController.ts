@@ -187,6 +187,10 @@ import { isFinalState, isRemoteCommand, REMOTE_COMMAND_LABELS } from "../shared/
 import type { RemoteCommand, RemoteSnapshot } from "../shared/remote";
 import type { KeyObject } from "node:crypto";
 
+interface TunnelReplacement {
+  previousServerId?: string | null;
+}
+
 interface AppControllerEvents {
   changed: [snapshot: AppSnapshot];
   updateInstalling: [];
@@ -375,6 +379,18 @@ export class AppController extends EventEmitter<AppControllerEvents> {
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private tunnelHealthTimer: ReturnType<typeof setInterval> | null = null;
   private tunnelHealthCheckRunning = false;
+  private nextHealthAt = 0;
+  private healthEpoch = 0;
+  private observedNetwork: string | null = null;
+  private networkLostAt: number | null = null;
+  private get waitingForNetwork(): boolean {
+    // A changed adapter may be invisible to the network-key heuristic.
+    // Resume bounded retries if it cannot identify the new connection.
+    return this.networkLostAt !== null && Date.now() - this.networkLostAt < 30_000;
+  }
+  private suspended = false;
+  private uncertainSince: number | null = null;
+  private healthCause: AttemptCause | null = null;
   private tunnelHealthFailures = 0;
   private coreFailure: string | null = null;
   /** Why this tunnel runs without the Kill Switch the user enabled. */
@@ -477,6 +493,7 @@ export class AppController extends EventEmitter<AppControllerEvents> {
   private lastSettingsSyncAt = 0;
   private lastLinkRefreshAt = 0;
   private nextAttemptCause: AttemptCause = "initial";
+  private rollbackServerId: string | null = null;
   private recoveryCause: AttemptCause | null = null;
   private recoveryReason: "core_exited" | "probe" = "probe";
   private state: AppSnapshot = {
@@ -634,7 +651,7 @@ export class AppController extends EventEmitter<AppControllerEvents> {
       this.patch({ status: "error", statusDetail: this.uiText("Kill Switch защищает трафик после сбоя. Подключите VPN или нажмите Отключить, чтобы снять блокировку.", "Kill Switch is protecting traffic after a failure. Connect the VPN or choose Disconnect to unblock traffic.") });
     }
     this.startKillSwitchHealthMonitor();
-    this.tunnelHealthTimer = setInterval(() => void this.verifyTunnelHealth(), 15_000);
+    this.tunnelHealthTimer = setInterval(() => this.monitorTunnel(), 2_500);
     this.gameMonitor = setInterval(() => {
       if (!this.guestConnection.active && this.state.status === "connected" && this.state.settings.gameEnabled) {
         void this.measureGameRoutes().catch(() => {});
@@ -883,12 +900,13 @@ export class AppController extends EventEmitter<AppControllerEvents> {
     const reconnect = this.connectionRequested();
     const generation = this.connectionGeneration + (reconnect ? 1 : 0);
     if (reconnect) await this.stopTunnelForReplacement();
+    if (generation !== this.connectionGeneration) return;
     ++this.accessRequest;
     this.patch({ selectedSubscriptionId: subscriptionId, busy: true, accessCheck: "loading" });
     try {
       await this.loadTunnelProfile(subscriptionId);
       this.patch({ accessCheck: "ready" });
-      if (reconnect && generation === this.connectionGeneration) await this.connect();
+      if (reconnect && generation === this.connectionGeneration) await this.requestConnection("auto_connect", {});
     } catch (error) {
       this.patch({ accessCheck: this.hasReusableProfile() ? "ready" :
         error instanceof MobileApiError && error.code === "device_limit_reached" ? "deviceLimit" : "profileError" });
@@ -906,6 +924,7 @@ export class AppController extends EventEmitter<AppControllerEvents> {
     this.assertProtocolAllowed(server);
     if (this.routeProbeAbort) this.cancelRouteProbes();
     if (!this.climbingLadder) this.smartLadder.reset();
+    const previousServerId = this.state.status === "connected" ? this.state.selectedServerId : null;
     const reconnect = this.connectionRequested();
     const generation = this.connectionGeneration + (reconnect ? 1 : 0);
     if (reconnect) await this.stopTunnelForReplacement();
@@ -914,7 +933,7 @@ export class AppController extends EventEmitter<AppControllerEvents> {
       this.state.selectedServerId = serverId;
       await this.persistSelectedServer(serverId);
       this.emitChanged();
-      if (reconnect && generation === this.connectionGeneration) await this.connect();
+      if (reconnect && generation === this.connectionGeneration) await this.requestConnection("auto_connect", { previousServerId });
     } catch (error) {
       if (reconnect && generation === this.connectionGeneration) this.patch({ status: "error", statusDetail: messageOf(error), sessionStartedAt: null });
       throw error;
@@ -1102,7 +1121,11 @@ export class AppController extends EventEmitter<AppControllerEvents> {
       && (!profile.subscriptionExpiresAt || Date.parse(profile.subscriptionExpiresAt) > Date.now());
   }
 
-  async connect(trigger: SessionTrigger = "user"): Promise<void> {
+  connect(trigger: SessionTrigger = "user"): Promise<void> {
+    return this.requestConnection(trigger);
+  }
+
+  private async requestConnection(trigger: SessionTrigger, replacement?: TunnelReplacement): Promise<void> {
     if (this.state.pauseUntil || this.pauseDisconnect) {
       if (trigger !== "user") return;
       const disconnecting = this.pauseDisconnect;
@@ -1111,8 +1134,13 @@ export class AppController extends EventEmitter<AppControllerEvents> {
     }
     if (this.guestConnection.active) return trigger === "user" ? this.guestConnection.retry() : undefined;
     if (this.xray.isRunning() || this.state.status === "connecting") return;
+    if (this.reconnectTimer && !replacement) {
+      this.cancelTunnelRecovery();
+      replacement = {};
+    }
     const intent = ++this.connectionIntent;
     const permission = await this.networkPermission();
+    if (intent !== this.connectionIntent || this.guestConnection.active) return;
     if (permission) {
       this.patch({ statusDetail: permission });
       throw new Error(permission);
@@ -1137,7 +1165,7 @@ export class AppController extends EventEmitter<AppControllerEvents> {
       throw new Error(GAME_ONLY_MESSAGE);
     }
     if (!this.state.settings.automaticServer && this.state.selectedServerId === EXTERNAL_AUTO_ID && !await this.selectExternalRoute()) return;
-    const newAutomaticSession = this.state.settings.automaticServer && !this.telemetry.active;
+    const newAutomaticSession = this.state.settings.automaticServer && !replacement && !this.telemetry.active;
     const stalePings = !hasMeasuredLatency(this.state.serverLatencies) || Date.now() - this.latenciesMeasuredAt > LATENCY_FRESH_MS;
     // Warm connections use existing measurements; a running core can recheck its routes itself.
     if (!cached && this.state.settings.automaticServer && (newAutomaticSession || stalePings)) {
@@ -1157,12 +1185,12 @@ export class AppController extends EventEmitter<AppControllerEvents> {
       // Ask for the network before Kill Switch changes the route. A late answer can label this session.
       void this.telemetry.prepareNetwork();
       this.telemetry.begin(trigger, sessionSettings(this.state.settings));
-      this.nextAttemptCause = "initial";
+      this.nextAttemptCause = replacement ? "server_switch" : "initial";
     }
-    return this.runTunnelOperation(() => this.connectTunnel(generation));
+    return this.runTunnelOperation(() => this.connectTunnel(generation, new Set(), replacement));
   }
 
-  private async connectTunnel(generation: number, failed: Set<string> = new Set()): Promise<void> {
+  private async connectTunnel(generation: number, failed: Set<string>, replacement?: TunnelReplacement): Promise<void> {
     if (this.guestConnection.active) return;
     if (generation !== this.connectionGeneration || this.xray.isRunning()) return;
     const server = this.selectedServer();
@@ -1228,7 +1256,17 @@ export class AppController extends EventEmitter<AppControllerEvents> {
         if (next) {
           this.addLog(`Smart Auto: ${server.name} не передаёт трафик; пробуем ${next.name}`);
           this.nextAttemptCause = "failover";
-          return this.connectTunnel(generation, failed);
+          return this.connectTunnel(generation, failed, replacement);
+        }
+        if (generation !== this.connectionGeneration) return;
+        // A full replacement has already taken down a working tunnel. Preserve
+        // the connection request even if startup failed before a config existed.
+        if (replacement && this.state.settings.autoReconnect && this.hasReusableProfile()) {
+          this.recoveryReason = "probe";
+          this.rollbackServerId = replacement.previousServerId ?? null;
+          this.beginTunnelRecovery(this.uiText("Не удалось применить изменения. Восстанавливаем VPN…",
+            "Could not apply changes. Restoring VPN…"), "server_switch");
+          throw failure;
         }
         this.patch({ status: "error", statusDetail: messageOf(failure), sessionStartedAt: null });
         void this.telemetry.finish("error", progress.code);
@@ -1414,7 +1452,7 @@ export class AppController extends EventEmitter<AppControllerEvents> {
     }
     if (reconnect && generation === this.connectionGeneration) {
       await this.stopTunnelForReplacement();
-      if (generation + 1 === this.connectionGeneration) await this.connect();
+      if (generation + 1 === this.connectionGeneration) await this.requestConnection("auto_connect", {});
     }
   }
 
@@ -1726,13 +1764,19 @@ export class AppController extends EventEmitter<AppControllerEvents> {
     const generation = this.connectionGeneration;
     this.resumePromise = (async () => {
       await delay(1_500);
-      if (generation === this.connectionGeneration) await this.verifyTunnelHealth(true, "resume");
+      if (generation !== this.connectionGeneration || this.suspended) return;
+      this.nextHealthAt = 0;
+      if (this.state.status === "reconnecting") this.expediteRestore();
+      else await this.verifyTunnelHealth(false, "resume");
     })().finally(() => { this.resumePromise = null; });
     return this.resumePromise;
   }
 
   /** Sleep explains drops that are not the server's fault. */
   recordPowerEvent(state: Extract<PowerState, "suspend" | "resume">): void {
+    this.suspended = state === "suspend";
+    this.healthEpoch++;
+    this.tunnelHealthFailures = 0;
     this.invalidateRouteMeasurements();
     this.telemetry.record((session) => session.power(state));
     if (state === "suspend") void this.telemetry.persist();
@@ -1854,6 +1898,7 @@ export class AppController extends EventEmitter<AppControllerEvents> {
     this.pendingGameProfile = null;
     const replacingGame = this.connectionRequested() && this.state.settings.gameEnabled
       && gameTransportChanged;
+    const replacementGeneration = this.connectionGeneration + 1;
     if (replacingGame) await this.stopTunnelForReplacement();
     this.profile = profile;
     this.gameValidatedAt = Date.now();
@@ -1880,7 +1925,7 @@ export class AppController extends EventEmitter<AppControllerEvents> {
     this.patch({ servers: profile.servers, serverLatencies: {}, selectedServerId: serverId, selectedSubscriptionId: profile.subscriptionId });
     await this.reconcileFavorites();
     void this.pingServers();
-    if (replacingGame) await this.connect();
+    if (replacingGame && this.connectionGeneration === replacementGeneration) await this.requestConnection("auto_connect", {});
   }
 
   private async backgroundTick(): Promise<void> {
@@ -2407,9 +2452,11 @@ export class AppController extends EventEmitter<AppControllerEvents> {
       if (this.connectionIntent !== connectIntent) return;
       this.serviceRouteState.discard(profile.subscriptionId);
       if (this.profile === profile) {
+        const generation = this.connectionGeneration + (this.xray.isRunning() ? 1 : 0);
         if (this.xray.isRunning()) await this.stopTunnelForReplacement();
+        if (generation !== this.connectionGeneration) return;
         this.serviceRoutesRollback = true;
-        try { await this.connect(); } finally { this.serviceRoutesRollback = false; }
+        try { await this.requestConnection("auto_connect", {}); } finally { this.serviceRoutesRollback = false; }
       }
       this.patch({ serviceRouteNotice: "Новая конфигурация не запустилась; восстановлены предыдущие маршруты." });
       throw error;
@@ -2430,8 +2477,9 @@ export class AppController extends EventEmitter<AppControllerEvents> {
         return;
       }
       this.addLog("Правила аккаунта изменились: переподключение");
+      const generation = this.connectionGeneration + 1;
       await this.stopTunnelForReplacement();
-      await this.connect();
+      if (generation === this.connectionGeneration) await this.requestConnection("auto_connect", {});
     } catch (error) {
       this.addLog(`Правила аккаунта: ${messageOf(error)}`);
     }
@@ -3088,10 +3136,14 @@ export class AppController extends EventEmitter<AppControllerEvents> {
    * Some networks drop UDP, which TUIC and Hysteria2 need. With a manually
    * chosen server the app keeps the user's choice and only suggests another.
    */
-  private suggestServerOutsideUdp(): void {
+  private suggestAlternativeServer(): void {
     const server = this.selectedServer();
     if (!server || this.state.settings.automaticServer || this.reconnectAttempts < 2) return;
-    if (!UDP_PROTOCOLS.has(protocolOf(server))) return;
+    if (!UDP_PROTOCOLS.has(protocolOf(server))) {
+      this.patch({ statusDetail: this.uiText("Повторяем подключение к выбранному серверу. Можно выбрать другой или включить автоматический выбор.",
+        "Retrying the selected server. You can choose another one or switch to Auto.") });
+      return;
+    }
     const alternative = this.bestServer(this.state.servers.filter((candidate) => !UDP_PROTOCOLS.has(protocolOf(candidate))));
     this.patch({
       statusDetail: `${server.name} не отвечает: похоже, эта сеть блокирует UDP.${alternative ? ` Попробуйте сервер ${alternative.name}.` : " Попробуйте другой сервер."}`,
@@ -3117,7 +3169,13 @@ export class AppController extends EventEmitter<AppControllerEvents> {
     this.reconnectTimer = setTimeout(() => {
       this.reconnectTimer = null;
       void this.runTunnelOperation(async () => {
-        if (generation !== this.connectionGeneration || this.state.status !== "reconnecting" || !this.lastConfig) return;
+        if (generation !== this.connectionGeneration || this.state.status !== "reconnecting" || this.guestConnection.active) return;
+        if (this.suspended || this.waitingForNetwork) {
+          this.scheduleTunnelRestore(5_000);
+          return;
+        }
+        const replacing = this.recoveryCause === "server_switch";
+        if (!this.lastConfig && !replacing) return;
         let progress: AttemptProgress | null = null;
         try {
           // WFP retains the fail-closed boundary while the TUN is absent.
@@ -3130,30 +3188,58 @@ export class AppController extends EventEmitter<AppControllerEvents> {
             void this.telemetry.finish("error", this.recoveryReason === "core_exited" ? "core_exited" : "gave_up");
             return;
           }
+          if (!this.hasReusableProfile() || !this.profile || (this.profile.gameOnly && !this.state.settings.gameEnabled)) {
+            this.patch({ status: "error", statusDetail: this.uiText("Обновите профиль VPN и подключитесь снова.", "Refresh your VPN profile and reconnect."), sessionStartedAt: null });
+            void this.telemetry.finish("error", "profile_expired");
+            return;
+          }
           const previousServerId = this.state.selectedServerId;
-          if (this.state.settings.automaticServer && this.profile) {
-            await this.pingServers();
-            this.assertCurrentConnection(generation);
-            let candidates = this.state.servers.filter((server) => !this.failedServerIds.has(server.id));
-            if (!candidates.length) {
-              this.failedServerIds.clear();
-              candidates = this.state.servers;
-            }
-            const reachable = candidates.filter((server) => this.state.serverLatencies[server.id] != null);
-            const server = this.bestServer(reachable.length ? reachable : candidates);
-            if (server) {
-              this.patch({ selectedServerId: server.id });
-              await this.persistSelectedServer(server.id);
-              this.lastConfig = this.buildAllowedTunnelConfig(this.profile, server);
-              this.lastTuic = server.tuic;
-              this.lastTrustTunnel = server.trustTunnel;
+          let server = this.selectedServer();
+          let rollback = false;
+          if (this.state.settings.automaticServer) {
+            // Re-evaluate the current policy before trying the last working exit.
+            // Never revive an old config after account rules or settings changed.
+            const allowed = this.automaticCandidates(this.state.servers);
+            const previous = allowed.find((item) => item.id === this.rollbackServerId);
+            this.rollbackServerId = null;
+            if (previous && previous.id !== previousServerId) {
+              server = previous;
+              rollback = true;
+            } else {
+              await this.pingServers();
+              this.assertCurrentConnection(generation);
+              const pool = this.automaticCandidates(this.state.servers);
+              let candidates = pool.filter((item) => !this.failedServerIds.has(item.id));
+              if (!candidates.length) {
+                this.failedServerIds.clear();
+                candidates = pool;
+              }
+              const reachable = candidates.filter((item) => this.state.serverLatencies[item.id] != null);
+              server = this.bestServer(reachable.length ? reachable : candidates);
             }
           }
-          this.assertCurrentConnection(generation);
-          const failover = this.state.selectedServerId !== previousServerId;
-          this.telemetry.record((session) => session.recovery(failover ? "failover" : "reconnect_same"));
-          const server = this.selectedServer();
-          progress = server ? this.recordAttempt(server, failover ? "failover" : this.recoveryCause ?? "reconnect") : null;
+          if (!server || (!this.state.settings.automaticServer && previousServerId !== EXTERNAL_AUTO_ID && server.id !== previousServerId)) {
+            this.patch({ status: "error", statusDetail: this.uiText("Выберите доступный сервер.", "Choose an available server."), sessionStartedAt: null });
+            void this.telemetry.finish("error", "server_unavailable");
+            return;
+          }
+          const failover = this.state.settings.automaticServer && server.id !== previousServerId;
+          this.telemetry.record((session) => session.recovery(rollback ? "rollback" : failover ? "failover" : "reconnect_same"));
+          const cause = replacing ? "reconnect" : this.recoveryCause ?? "reconnect";
+          progress = this.recordAttempt(server, rollback ? "rollback" : failover ? "failover" : cause);
+          if (this.state.settings.automaticServer || replacing) {
+            progress.reach("profile", "config_invalid");
+            this.lastConfig = this.buildAllowedTunnelConfig(this.serviceProfileFor(server), server);
+            this.lastTuic = server.tuic;
+            this.lastTrustTunnel = server.trustTunnel;
+            if (this.state.settings.automaticServer && server.id !== this.state.selectedServerId) {
+              this.patch({ selectedServerId: server.id });
+              await this.persistSelectedServer(server.id);
+              this.assertCurrentConnection(generation);
+            }
+          }
+          if (!this.lastConfig) throw new Error("Нет конфигурации VPN");
+          progress.reach("tun", "helper_failed");
           if (this.state.settings.killSwitch) await this.killSwitch.enable();
           if (this.state.settings.preventDnsLeaks) await this.dnsLeakProtection.enable();
           progress?.reach("core", "core_start_failed");
@@ -3166,7 +3252,8 @@ export class AppController extends EventEmitter<AppControllerEvents> {
           this.tunnelHealthFailures = 0;
           this.failedServerIds.clear();
           this.recoveryCause = null;
-          this.patch({ status: "connected", statusDetail: this.connectedDetail(this.selectedServer()) });
+          this.patch({ status: "connected", statusDetail: this.connectedDetail(this.selectedServer()),
+            sessionStartedAt: this.state.sessionStartedAt ?? Date.now() });
           this.recordConnected();
         } catch (error) {
           try {
@@ -3179,7 +3266,7 @@ export class AppController extends EventEmitter<AppControllerEvents> {
           if (this.state.selectedServerId) this.failedServerIds.add(this.state.selectedServerId);
           this.addLog(`Переподключение: ${messageOf(error)}`);
           this.scheduleTunnelRestore(Math.min(30_000, 1_000 * 2 ** Math.min(++this.reconnectAttempts, 5)));
-          this.suggestServerOutsideUdp();
+          this.suggestAlternativeServer();
         }
       }).catch((error: unknown) => this.addLog(`Восстановление туннеля: ${messageOf(error)}`));
     }, delayMs);
@@ -3222,8 +3309,9 @@ export class AppController extends EventEmitter<AppControllerEvents> {
     if (held.accountRules) {
       this.addLog("Игра завершена: применяем изменённые правила аккаунта");
       try {
+        const generation = this.connectionGeneration + 1;
         await this.stopTunnelForReplacement();
-        await this.connect();
+        if (generation === this.connectionGeneration) await this.requestConnection("auto_connect", {});
       } catch (error) {
         this.addLog(`Правила аккаунта: ${messageOf(error)}`);
       }
@@ -3233,10 +3321,52 @@ export class AppController extends EventEmitter<AppControllerEvents> {
     await this.applyServiceRoutes().catch(() => {});
   }
 
+  private expediteRestore(): void {
+    if (!this.reconnectTimer || this.waitingForNetwork || this.suspended) return;
+    clearTimeout(this.reconnectTimer);
+    this.reconnectTimer = null;
+    this.scheduleTunnelRestore(250);
+  }
+
+  // Local salted network keys exclude Levik's TUN. Only the transition and
+  // interface type enter telemetry. A missing baseline is not proof of outage.
+  private monitorTunnel(): void {
+    if (this.suspended) return;
+    const now = Date.now();
+    if (this.guestConnection.active) {
+      if (now >= this.nextHealthAt) {
+        this.nextHealthAt = now + 15_000;
+        void this.guestConnection.probe();
+      }
+      return;
+    }
+    if (this.state.status !== "connected" && this.state.status !== "reconnecting") return;
+    let network: string | null;
+    try { network = this.protocolHistory.networkKey(); } catch { network = this.observedNetwork; }
+    const changed = this.observedNetwork !== network;
+    if (changed) {
+      const wasLost = this.networkLostAt !== null;
+      this.networkLostAt = network === null ? now : null;
+      this.observedNetwork = network;
+      this.healthEpoch++;
+      this.tunnelHealthFailures = 0;
+      this.invalidateRouteMeasurements();
+      const type = networkTypeOfInterface(this.xray.outboundInterfaceName ?? null);
+      this.telemetry.record((session) => session.network(type, !network ? "lost" : wasLost ? "available" : "changed"));
+      this.nextHealthAt = 0;
+      if (network && this.state.status === "reconnecting") this.expediteRestore();
+    }
+    if (this.waitingForNetwork || this.state.status !== "connected" || this.tunnelHealthCheckRunning) return;
+    if (!this.tunnelHealthFailures && now < this.nextHealthAt) return;
+    this.nextHealthAt = now + 5_000;
+    void this.verifyTunnelHealth(false, changed ? "network_change" : null);
+  }
+
   private async verifyTunnelHealth(immediate = false, cause: AttemptCause | null = null): Promise<void> {
     if (this.guestConnection.active) return this.guestConnection.probe();
-    if (this.tunnelHealthCheckRunning || this.state.status !== "connected") return;
-    const generation = this.connectionGeneration;
+    if (this.tunnelHealthCheckRunning || this.state.status !== "connected" || this.suspended || this.waitingForNetwork) return;
+    const generation = this.connectionGeneration, epoch = this.healthEpoch;
+    if (cause) this.healthCause = cause;
     const selection = this.manualSwitchIntent, routes = this.xray.serviceRoutes, mainServerId = routes?.mainServerId;
     this.tunnelHealthCheckRunning = true;
     try {
@@ -3244,43 +3374,69 @@ export class AppController extends EventEmitter<AppControllerEvents> {
       // the previous target cannot authorize restarting its still-live core.
       // A dead process bypasses this guard and retains normal recovery.
       const deferToSelection = (): boolean => {
+        if (epoch !== this.healthEpoch) return true;
         if (!this.xray.isRunning()) return false;
         if (this.manualSwitchPending !== null || selection !== this.manualSwitchIntent || routes?.mainServerId !== mainServerId) {
           this.tunnelHealthFailures = 0;
           return true;
         }
-        if (routes?.mainSelectionCertain === false) {
-          this.tunnelHealthFailures = 0;
-          this.patch({ statusDetail: this.uiText("VPN работает, но текущий маршрут не подтверждён.", "The VPN is active, but the current route is unconfirmed.") });
-          return true;
-        }
         return false;
       };
       if (deferToSelection()) return;
+      if (this.xray.isRunning() && routes?.mainSelectionCertain === false) {
+        this.tunnelHealthFailures = 0;
+        this.uncertainSince ??= Date.now();
+        this.patch({ statusDetail: this.uiText("VPN работает, но текущий маршрут не подтверждён.", "The VPN is active, but the current route is unconfirmed.") });
+        if (Date.now() - this.uncertainSince < 15_000 || this.liveMatch() || !this.state.settings.autoReconnect) return;
+        // Re-acknowledge the installed target first. Probing the last known
+        // outbound alone cannot tell which route is actually carrying traffic.
+        await routes.setAutomaticEnabled(this.state.settings.automaticServer).catch(() => false);
+        if (generation !== this.connectionGeneration || this.state.status !== "connected" || deferToSelection()) return;
+        if (!routes.mainSelectionCertain) {
+          if (this.liveMatch() || !this.state.settings.autoReconnect) return;
+          this.telemetry.record((session) => session.probeFailed(["route_uncertain"]));
+          this.recoveryReason = "probe";
+          this.beginTunnelRecovery(this.uiText("Восстанавливаем маршрут VPN…", "Restoring VPN route…"));
+          return;
+        }
+        this.patch({ hotSwitch: null, statusDetail: this.connectedDetail(this.selectedServer()) });
+      }
+      this.uncertainSince = null;
       let codes = ["no_vpn_network"];
       let healthy = false, controlHealthy = true;
       if (this.xray.isRunning()) {
-        // Active routing uses isHealthy() to query its API. A manual ordinary
-        // owner without rules already uses a data probe there; do not repeat it.
-        if (!routes?.authentication || routes.active || routes.smartAutoActive) controlHealthy = await this.xray.isHealthy();
+        // Stats availability does not decide whether a working tunnel is restarted.
+        if (routes?.authentication && (routes.active || routes.smartAutoActive)) controlHealthy = await this.xray.isHealthy();
         if (generation !== this.connectionGeneration || this.state.status !== "connected" || deferToSelection()) return;
         if (routes?.authentication) {
           // This authenticated fixed-outbound proxy is independent of QueryStats.
           // An API reply alone also cannot prove that the data plane works.
-          codes = ["other"];
-          healthy = await routes.probeCurrent().catch(() => false);
+          codes = ["route_probe"];
+          healthy = await routes.probeCurrent((failures) => { codes = failures; }).catch(() => false);
+          // The two fixed IPs may be filtered even though ordinary traffic
+          // works. Cross-check through the installed main balancer before
+          // replacing the tunnel. Never test a direct, non-VPN connection.
+          if (!healthy && (immediate || this.tunnelHealthFailures >= 2)) {
+            const current = () => generation === this.connectionGeneration && epoch === this.healthEpoch
+              && this.xray.isRunning() && routes.mainSelectionCertain && routes.mainServerId === mainServerId;
+            if (current()) {
+              healthy = await isTunnelHealthy({ proxyAuthorization: this.xray.healthAuthorization, shouldContinue: current,
+                onFailure: (failures) => { codes = [...codes, ...failures]; } });
+            }
+          }
         } else {
-          healthy = controlHealthy && await isTunnelHealthy({ proxyAuthorization: this.xray.healthAuthorization, onFailure: (failures) => { codes = failures; } });
+          healthy = await isTunnelHealthy({ proxyAuthorization: this.xray.healthAuthorization, onFailure: (failures) => { codes = failures; } });
         }
       }
       if (generation !== this.connectionGeneration || this.state.status !== "connected") return;
-      if (deferToSelection()) return;
+      if (deferToSelection() || (this.xray.isRunning() && routes?.mainSelectionCertain === false)) return;
       healthy = this.xray.isRunning() && healthy;
       this.tunnelHealthFailures = healthy ? 0 : this.tunnelHealthFailures + 1;
       this.telemetry.record((session) => {
         if (healthy) session.probeSucceeded();
         else session.probeFailed(codes);
       });
+      if (healthy) this.healthCause = null;
       if (healthy && !controlHealthy && routes?.authentication) {
         this.patch({ statusDetail: routes.smartAutoActive
           ? this.uiText("Smart Auto временно недоступен. Текущее подключение сохранено.", "Smart Auto is temporarily unavailable. Your current connection stays active.")
@@ -3301,7 +3457,7 @@ export class AppController extends EventEmitter<AppControllerEvents> {
           return;
         }
         this.recoveryReason = "probe";
-        this.beginTunnelRecovery("VPN-сервер перестал передавать трафик. Восстановление…", cause);
+        this.beginTunnelRecovery("VPN-сервер перестал передавать трафик. Восстановление…", this.healthCause);
       } else if (healthy && this.recoveryHeldForMatch) {
         this.recoveryHeldForMatch = false;
         this.patch({ statusDetail: this.connectedDetail(this.selectedServer()) });
@@ -3314,7 +3470,8 @@ export class AppController extends EventEmitter<AppControllerEvents> {
   }
 
   private async verifyTunnelReadiness(generation: number, onFailure?: (codes: string[]) => void): Promise<void> {
-    if (this.xray.serviceRoutes?.authentication && await this.xray.isHealthy()) return;
+    const routes = this.xray.serviceRoutes;
+    if (routes?.authentication && await routes.probeCurrent().catch(() => false) && this.xray.isRunning()) return;
     let failures: string[] = [];
     const healthy = await isTunnelHealthy({
       proxyAuthorization: this.xray.healthAuthorization,
@@ -3344,6 +3501,10 @@ export class AppController extends EventEmitter<AppControllerEvents> {
     this.cancelManualSwitch();
     this.cancelGameProbes();
     this.recoveryCause = null;
+    this.rollbackServerId = null;
+    this.networkLostAt = null;
+    this.observedNetwork = null;
+    this.uncertainSince = null;
     this.connectionGeneration += 1;
     if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
     this.reconnectTimer = null;
@@ -3473,6 +3634,9 @@ export class AppController extends EventEmitter<AppControllerEvents> {
       this.assertTunnelProtocols(config);
       await this.xray.start(config, this.lastTuic, gameTuic, current, undefined, this.lastTrustTunnel);
     }
+    // Internal retries can succeed. Preserve their core_log events without
+    // labelling a later traffic check as another failure to start the core.
+    this.coreFailure = null;
     try {
       this.assertTunnelProtocols(config);
       this.assertCurrentConnection(generation);
@@ -3645,7 +3809,16 @@ export class AppController extends EventEmitter<AppControllerEvents> {
     this.cancelTunnelRecovery();
     this.nextAttemptCause = "server_switch";
     this.patch({ status: "reconnecting", statusDetail: this.uiText("Применение изменений соединения…", "Applying connection changes…") });
-    await this.runTunnelOperation(() => this.xray.stop());
+    const generation = this.connectionGeneration;
+    try {
+      await this.runTunnelOperation(() => this.xray.stop());
+    } catch (error) {
+      if (generation === this.connectionGeneration) {
+        this.patch({ status: "error", statusDetail: messageOf(error), sessionStartedAt: null });
+      }
+      throw error;
+    }
+    if (generation !== this.connectionGeneration) return;
     this.lastConfig = null;
     this.lastTrustTunnel = undefined;
     this.lastTuic = undefined;
@@ -4370,6 +4543,11 @@ export class AppController extends EventEmitter<AppControllerEvents> {
   }
 
   private recordConnected(): void {
+    this.uncertainSince = null;
+    this.healthCause = null;
+    this.networkLostAt = null;
+    this.nextHealthAt = Date.now() + 5_000;
+    try { this.observedNetwork = this.protocolHistory.networkKey(); } catch { this.observedNetwork = null; }
     void this.xray.serviceRoutes?.setAutomaticEnabled?.(this.state.settings.automaticServer).catch(() => {});
     this.telemetry.record((session) => session.connected());
     // Reports leave through the working tunnel, after it has settled.

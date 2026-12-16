@@ -43,6 +43,7 @@ describe("telemetry codes", () => {
   it("classifies core start failures and crashes printed without a level", () => {
     expect(classifyCoreLogLine("Failed to start: main: failed to create server > app/proxyman/inbound: failed to listen TCP on 47186 > listen tcp 127.0.0.1:47186: bind: An attempt was made to access a socket in a way forbidden by its access permissions.")).toBe("port_unavailable");
     expect(classifyCoreLogLine("Failed to start: main: failed to create server > proxy/tun: failed to create tun device")).toBe("tun_failed");
+    expect(classifyCoreLogLine("Failed to start: app/proxyman/inbound: failed to start inbound handler > Cannot create a file when that file already exists.")).toBe("inbound_conflict");
     expect(classifyCoreLogLine("Failed to start: main: failed to load config files")).toBe("core_start");
     expect(classifyCoreLogLine("panic: runtime error: invalid memory address or nil pointer dereference")).toBe("core_panic");
   });

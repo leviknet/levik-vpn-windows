@@ -94,10 +94,14 @@ export class ServiceRouteSession {
     return Boolean(this.auth && this.mainContext?.candidates.some((candidate) => candidate.id === serverId)
       && !this.suspended && !this.policySuspended && this.smartHooks?.controls()?.[serverId]?.eligible !== false);
   }
-  async probeCurrent(): Promise<boolean> {
+  async probeCurrent(onFailure?: (codes: string[]) => void): Promise<boolean> {
     const tag = this.targets.get(SERVICE_MAIN_BALANCER);
     const candidate = this.mainContext?.candidates.find((item) => item.tag === tag);
-    return Boolean(candidate && this.auth && await this.dependencies.probeServiceRoute(candidate.port, this.auth));
+    if (!candidate || !this.auth) {
+      onFailure?.(["route_missing"]);
+      return false;
+    }
+    return this.dependencies.probeServiceRoute(candidate.port, this.auth, onFailure);
   }
   configureSmartAuto(hooks: SmartAutoSessionHooks): void { this.smartHooks = hooks; }
   /** Hot mode changes preserve the core/TUN and freeze the last acknowledged

@@ -24,7 +24,7 @@ describe("Xray configuration channel", () => {
 
 import { ChildProcess } from "node:child_process";
 import { afterEach, vi } from "vitest";
-import { stopChild } from "../src/main/vpn/xrayManager";
+import { stopChild, waitForTunRelease } from "../src/main/vpn/xrayManager";
 
 describe("Xray process teardown", () => {
   afterEach(() => { vi.useRealTimers(); });
@@ -34,6 +34,35 @@ describe("Xray process teardown", () => {
     Object.defineProperty(process, "pid", { value: 123 });
     return process;
   }
+
+  it("waits for a departing adapter but bounds a stale driver entry", async () => {
+    vi.useFakeTimers();
+    const present = vi.fn().mockReturnValueOnce(true).mockReturnValueOnce(true).mockReturnValue(false);
+    const done = vi.fn();
+    const first = waitForTunRelease(Date.now(), () => true, present).then(done);
+    await vi.advanceTimersByTimeAsync(490);
+    expect(done).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(10);
+    await first;
+    expect(done).toHaveBeenCalledOnce();
+    const stale = waitForTunRelease(Date.now(), () => true, () => true);
+    await vi.advanceTimersByTimeAsync(2_000);
+    await stale;
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("can cancel a pending adapter wait and skips it on fresh launch", async () => {
+    vi.useFakeTimers();
+    let current = true;
+    const present = vi.fn(() => true);
+    await waitForTunRelease(0, () => current, present);
+    const pending = waitForTunRelease(Date.now(), () => current, present);
+    current = false;
+    await vi.advanceTimersByTimeAsync(100);
+    await pending;
+    expect(present).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+  });
 
   it("handles an immediate exit and cancels the force-kill timer", async () => {
     vi.useFakeTimers();

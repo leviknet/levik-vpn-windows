@@ -1,3 +1,4 @@
+import { probeErrorCode } from "../telemetry/probeErrorCode";
 import { randomBytes } from "node:crypto";
 import { connect as http2Connect, constants } from "node:http2";
 import { request } from "node:http";
@@ -117,26 +118,49 @@ function openServiceApi(auth: ServiceRouteAuth): Promise<Socket> {
 }
 
 /** Verified TLS through one fixed ordinary outbound, using a session-authenticated loopback proxy. */
-export async function probeServiceRoute(port: number, auth: ServiceRouteAuth): Promise<boolean> {
-  if (!Number.isInteger(port) || port < 47200 || port > 47231) return false;
-  for (const target of [{ address: "1.1.1.1", name: "cloudflare-dns.com" }, { address: "8.8.8.8", name: "dns.google" }]) {
-    if (await probe(port, target.address, target.name, auth)) return true;
+export async function probeServiceRoute(port: number, auth: ServiceRouteAuth, onFailure?: (codes: string[]) => void): Promise<boolean> {
+  if (!Number.isInteger(port) || port < 47200 || port > 47231) {
+    onFailure?.(["route_missing"]);
+    return false;
   }
+  const failures: string[] = [];
+  for (const target of [{ address: "1.1.1.1", name: "cloudflare-dns.com" }, { address: "8.8.8.8", name: "dns.google" }]) {
+    const failure = await probe(port, target.address, target.name, auth);
+    if (!failure) return true;
+    failures.push(failure);
+  }
+  onFailure?.(failures);
   return false;
 }
-function probe(port: number, address: string, servername: string, auth: ServiceRouteAuth): Promise<boolean> {
+function probe(port: number, address: string, servername: string, auth: ServiceRouteAuth): Promise<string | null> {
   return new Promise((resolve) => {
     let settled = false; let socket: Socket | undefined; let tls: TLSSocket | undefined;
     const req = request({ hostname: "127.0.0.1", port, method: "CONNECT", path: `${address}:443`, agent: false,
       headers: { "Proxy-Authorization": proxyAuthorization(auth) } });
-    const finish = (ok: boolean): void => { if (settled) return; settled = true; clearTimeout(timer); tls?.destroy(); socket?.destroy(); req.destroy(); resolve(ok); };
-    const timer = setTimeout(() => finish(false), 4500);
-    req.once("error", () => finish(false)); req.once("response", () => finish(false));
+    const finish = (failure: string | null): void => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      tls?.destroy(); socket?.destroy(); req.destroy();
+      resolve(failure);
+    };
+    const timer = setTimeout(() => finish("timeout"), 4500);
+    req.once("error", (error) => finish(probeErrorCode(error)));
+    req.once("response", (response) => finish(`http_${response.statusCode ?? 0}`));
     req.once("connect", (response, connected, head) => {
+      if (settled) { connected.destroy(); return; }
       socket = connected;
-      if (settled || response.statusCode !== 200 || head.length) return finish(false);
-      socket.once("error", () => finish(false)); tls = tlsConnect({ socket, servername, rejectUnauthorized: true });
-      tls.once("secureConnect", () => finish(true)); tls.once("error", () => finish(false)); tls.once("close", () => finish(false));
+      if (response.statusCode !== 200) return finish(`http_${response.statusCode ?? 0}`);
+      if (head.length) return finish("invalid_response");
+      socket.once("error", (error) => finish(probeErrorCode(error)));
+      socket.once("close", () => finish("reset"));
+      tls = tlsConnect({ socket, servername, rejectUnauthorized: true });
+      tls.once("secureConnect", () => finish(null));
+      tls.once("error", (error) => {
+        const code = probeErrorCode(error);
+        finish(code === "other" ? "tls" : code);
+      });
+      tls.once("close", () => finish("reset"));
     }); req.end();
   });
 }
