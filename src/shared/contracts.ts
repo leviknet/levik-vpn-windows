@@ -1,3 +1,4 @@
+import type { PersonalIp, PersonalMethod, PersonalOrder } from "../desktop-core/shared/personalIp";
 import type { SiteRequest, SiteTrialAction, SiteTrialView } from "../desktop-core/shared/serviceCheck";
 import type { AccessCheck } from "../desktop-core/shared/access";
 import { DESKTOP_IPC } from "../desktop-core/shared/ipc";
@@ -96,6 +97,7 @@ export interface DeviceItem {
 }
 
 export interface SubscriptionSummary {
+  personalIp?: PersonalIp;
   tariffId?: string;
   lteStatus?: string;
   devicesAvailable?: boolean;
@@ -356,6 +358,8 @@ export interface LevikDesktopApi {
   selectExecutable(): Promise<WindowsProcess | null>;
   pingServers(): Promise<void>;
   revokeDevice(subscriptionId: string, deviceId: string): Promise<void>;
+  personalPaymentMethods(): Promise<PersonalMethod[]>;
+  payPersonalIp(order: PersonalOrder): Promise<void>;
   setSubscriptionShield(subscriptionId: string, enabled: boolean): Promise<void>;
   authorizeActivation(code: string): Promise<void>;
   /** Signs this computer in with the code a signed-in device shows. */
