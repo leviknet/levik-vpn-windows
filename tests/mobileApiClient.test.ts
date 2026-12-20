@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { DesktopLocale } from "../src/desktop-core/shared/locale";
 import { DeviceIdentity } from "../src/main/security/deviceIdentity";
 import { RequestSigner } from "../src/main/security/requestSigner";
 import {
@@ -6,17 +7,34 @@ import {
   MobileApiClient,
 } from "../src/main/api/mobileApiClient";
 
-function client(): MobileApiClient {
+function client(locale: DesktopLocale = "ru"): MobileApiClient {
   return new MobileApiClient(
     "https://leviknet.com",
     new RequestSigner(DeviceIdentity.create()),
     "1.2.3",
+    undefined,
+    () => locale,
   );
 }
 
 afterEach(() => vi.unstubAllGlobals());
 
 describe("Mobile API authentication rejection", () => {
+  it.each([
+    ["ru", "Синхронизируйте время"],
+    ["en", "Sync your computer’s clock"],
+  ] as const)("explains clock skew during sign-in without rejecting the session (%s)", async (locale, hint) => {
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({
+      ok: false, error: { code: "stale_request" },
+    }, { status: 401 })));
+
+    await expect(client(locale).createChallenge({})).rejects.toMatchObject({
+      code: "stale_request",
+      authenticationRejected: false,
+      message: expect.stringContaining(hint),
+    });
+  });
+
   it("authorizes an activation code with the current session", async () => {
     let capturedBody = "";
     const fetchMock = vi.fn(async (_url: URL, init?: RequestInit) => {
