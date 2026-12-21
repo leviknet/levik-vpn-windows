@@ -423,6 +423,7 @@ export class AppController extends EventEmitter<AppControllerEvents> {
   private repairTarget: string | null = null;
   private repairAllowed: (() => boolean) | null = null;
   private lastDiagnosis: { at: number; summary: DiagnosisSummary } | null = null;
+  private killSwitchErrorCode: number | null = null;
   private killSwitchHealthTimer: ReturnType<typeof setInterval> | null = null;
   private killSwitchHealthCheckRunning = false;
   private readonly telemetry = new ConnectionTelemetry(join(app.getPath("userData"), "telemetry"), {
@@ -1270,7 +1271,7 @@ export class AppController extends EventEmitter<AppControllerEvents> {
             "Could not apply changes. Restoring VPN…"), "server_switch");
           throw failure;
         }
-        this.patch({ status: "error", statusDetail: messageOf(failure), sessionStartedAt: null });
+        this.patch({ status: "error", statusDetail: messageOf(failure), sessionStartedAt: null }, failure);
         void this.telemetry.finish("error", progress.code);
         // Only a core that could not start on this computer can be blamed on other apps;
         // outside the tunnel lock, since the scan takes a second or two of PowerShell.
@@ -1369,7 +1370,7 @@ export class AppController extends EventEmitter<AppControllerEvents> {
         await this.releaseProtection();
         this.patch({ status: "disconnected", statusDetail: null, sessionStartedAt: null, busy: false });
       } catch (error) {
-        this.patch({ status: "error", statusDetail: messageOf(error), sessionStartedAt: null, busy: false });
+        this.patch({ status: "error", statusDetail: messageOf(error), sessionStartedAt: null, busy: false }, error);
         throw error;
       }
     });
@@ -4153,6 +4154,16 @@ export class AppController extends EventEmitter<AppControllerEvents> {
       const previous = await this.routeTrial.resume(trial);
       if (previous) return previous;
     }
+    if (!site && this.state.status === "error" && this.killSwitchErrorCode !== null) {
+      const code = this.killSwitchErrorCode;
+      return {
+        verdict: "KILL_SWITCH_ERROR", action: "support", actionLabel: this.uiText("Создать отчёт", "Create a report"),
+        text: this.uiText(
+          `Ошибка Kill Switch на этом компьютере (код ${code}). Создайте отчёт и отправьте его в поддержку.`,
+          `Kill Switch failed on this computer (code ${code}). Create a report and send it to support.`,
+        ),
+      };
+    }
     const token = this.accessToken, profile = this.profile, network = this.protocolHistory.networkKey();
     const vpn = vpnPhase(this.state.status);
     // Chromium's network stack follows the system's routing and proxy, as the user's apps do.
@@ -4724,7 +4735,10 @@ export class AppController extends EventEmitter<AppControllerEvents> {
       this.installedMainSources.get(this.lastConfig), this.xray.serviceRoutes);
   }
 
-  private patch(patch: Partial<AppSnapshot>): void {
+  private patch(patch: Partial<AppSnapshot>, cause?: unknown): void {
+    if (patch.status !== undefined) {
+      this.killSwitchErrorCode = cause instanceof KillSwitchError ? cause.exitCode : null;
+    }
     const statusChanged = patch.status !== undefined && patch.status !== this.state.status;
     if (patch.status && statusChanged) {
       const detail = patch.statusDetail ?? null;

@@ -10,6 +10,7 @@ import type { AuthChallengeResponse } from "../src/main/api/models";
 vi.mock("../src/main/update/appUpdater", () => ({ AppUpdater: class AppUpdater { on(): this { return this; } } }));
 
 vi.mock("electron", () => ({
+  net: { isOnline: () => true, fetch: async () => new Response(null, { status: 204 }) },
   app: {
     getPath: () => "/tmp/levik-vpn-windows-test",
     getVersion: () => "1.2.3",
@@ -569,6 +570,22 @@ describe("AppController tunnel recovery", () => {
     killSwitch.disable.mockClear();
     await controller.connect();
     expect(controller.snapshot().statusDetail).not.toContain("Kill Switch");
+  });
+
+  it("does not recommend a different server for a local Kill Switch failure", async () => {
+    const { controller, killSwitch } = tunnelController();
+    Reflect.set(controller, "profile", null);
+    Reflect.set(controller, "accessToken", "fixture");
+    Reflect.set(controller, "remoteConfig", { diagnose: async () => null });
+    killSwitch.disable.mockRejectedValueOnce(new KillSwitchError("private details", 31));
+    await expect(controller.disconnect()).rejects.toMatchObject({ exitCode: 31 });
+    const summary = await controller.diagnose();
+    expect(summary).toMatchObject({ verdict: "KILL_SWITCH_ERROR", action: "support" });
+    expect(summary.text).toContain("Kill Switch");
+    expect(summary.text).toContain("31");
+    expect(summary.text).not.toContain("private details");
+    await controller.disconnect();
+    expect((await controller.diagnose()).verdict).not.toBe("KILL_SWITCH_ERROR");
   });
 
   it("keeps the startup failure code when Kill Switch cleanup also fails", async () => {
