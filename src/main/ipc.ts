@@ -106,7 +106,7 @@ export function registerIpc(controller: AppController, window: BrowserWindow, li
     if (!selected) throw new Error("Выбран некорректный EXE-файл");
     return selected;
   });
-  ipcMain.handle(IPC.pingServers, () => controller.pingServers());
+  ipcMain.handle(IPC.pingServers, () => controller.pingServers(true));
   ipcMain.handle(IPC.measureGameRoutes, () => controller.measureGameRoutes());
   ipcMain.handle(IPC.revokeDevice, (_event, subscriptionId: unknown, deviceId: unknown) => {
     if (typeof subscriptionId !== "string" || typeof deviceId !== "string") throw new Error("Некорректное устройство");
