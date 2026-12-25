@@ -7,7 +7,7 @@ const transfer: DropTransfer = {
   state: "active", reason: null, fileCount: 4, totalBytes: 2_048, files: null, doneBytes: 1_536, bytesPerSecond: 512,
   path: "lan", link: "session", prompt: null, folder: null, saved: false, createdAt: 0, finishedAt: null,
 };
-const device: DropDevice = { deviceId: "fixture-pc", name: "Studio PC", platform: "windows", ready: true, supported: true };
+const device: DropDevice = { deviceId: "fixture-pc", name: "Studio PC", tag: "#AWTB3S", platform: "windows", ready: true, supported: true };
 
 describe("Levik Drop display locale", () => {
   it("keeps default and explicit Russian units, plural forms, and progress text", () => {
