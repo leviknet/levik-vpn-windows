@@ -158,3 +158,20 @@ func TestValidatedXrayConfigRejectsMalformedAndOversizedJSON(t *testing.T) {
 		}
 	}
 }
+
+func TestMeteredLteDedicatedDialer(t *testing.T) {
+	entry := "levik-server-1-1234567890"
+	doc := configTestObject(t, strings.ReplaceAll(ordinaryXrayConfig, "node-a", entry))
+	exit := configTestObject(t, `{"tag":"levik-lte-personal","protocol":"vless","settings":{"vnext":[{"address":"private.example","port":10443,"users":[{"id":"12345678-1234-4abc-8cde-123456789abc","encryption":"none"}]}]},"streamSettings":{"network":"xhttp","security":"reality","sockopt":{"dialerProxy":"levik-server-1-1234567890"}}}`)
+	doc["outbounds"] = append(doc["outbounds"].([]any), exit)
+	requireServiceConfig(t, encodeConfigTest(t, doc))
+	exit["tag"] = "alien"
+	if _, err := validatedXrayConfig(encodeConfigTest(t, doc)); err == nil {
+		t.Fatal("foreign outbound may not chain")
+	}
+	exit["tag"] = "levik-lte-personal"
+	exit["streamSettings"].(map[string]any)["sockopt"] = map[string]any{"dialerProxy": "levik-server-2-0000000000"}
+	if _, err := validatedXrayConfig(encodeConfigTest(t, doc)); err == nil {
+		t.Fatal("non-primary dialer was accepted")
+	}
+}

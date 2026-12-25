@@ -1,3 +1,4 @@
+import { ltePersonalRoute } from "../../desktop-core/main/vpn/ltePersonal";
 import { BUILTIN_XHTTP_MUX_HOST, withXhttpMux } from "../../desktop-core/main/vpn/xhttpMux";
 import { applyRemoteTlsFragment } from "../../desktop-core/main/vpn/transportPolicy";
 import { EXTERNAL_AUTO_ID } from "../../shared/externalPool";
@@ -78,6 +79,8 @@ export function buildXrayConfig(
   const gameOnly = profile.gameOnly === true;
   const processBypass = !gameOnly && settings.splitTunnelMode === "bypass" && processes.length > 0;
 
+  const lte = ltePersonalRoute(gameOnly ? undefined : profile.ltePersonal, server, profile.servers,
+    settings.splitTunnelMode === "only" ? processes : undefined);
   const includedAppRule: Record<string, unknown> | undefined = settings.splitTunnelMode === "only" && processes.length
     ? { type: "field", process: processes, network: "tcp,udp", outboundTag: server.tag } : undefined;
 
@@ -117,6 +120,7 @@ export function buildXrayConfig(
         ? [{ type: "field", process: processes, network: "tcp,udp", outboundTag: "direct", ruleTag: "process-bypass" }]
         : []),
       ...(!gameRules.length ? [{ type: "field", ip: LOCAL_CIDRS, outboundTag: "direct" }] : []),
+      ...lte.rules,
       ...(includedAppRule ? [includedAppRule] : []),
       ...(settings.splitTunnelMode === "only" ? [{ type: "field", network: "tcp,udp", outboundTag: "direct" }] : []),
       ...(proxyDomains.length ? [{ type: "field", domain: unique(proxyDomains), outboundTag: server.tag }] : []),
@@ -172,6 +176,7 @@ export function buildXrayConfig(
     }],
     outbounds: [
       selectedOutbound,
+      ...lte.outbounds,
       ...gaming ? games.map((game, index) => game.tuic ? tuicLocalOutbound(gameTag(index))
         : ({ ...withBootstrapResolution(withXhttpMux(game.outbound, muxHosts)), tag: gameTag(index) })) : [],
       ...(gaming ? [{ tag: GAME_BLOCK, protocol: "blackhole", settings: {} }] : []),

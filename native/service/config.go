@@ -661,7 +661,21 @@ func validConfigOutbounds(value any) bool {
 		if !validConfigOutbound(item) {
 			return false
 		}
-		tag := item.(map[string]any)["tag"].(string)
+		current := item.(map[string]any)
+		tag := current["tag"].(string)
+		stream, _ := current["streamSettings"].(map[string]any)
+		socket, _ := stream["sockopt"].(map[string]any)
+		if dialer, ok := socket["dialerProxy"].(string); ok && dialer != "levik-fragment" {
+			// Only the dedicated XHTTP exit may dial through the selected TLS entry.
+			first := array[0].(map[string]any)
+			outer, _ := first["streamSettings"].(map[string]any)
+			if tag != "levik-lte-personal" || current["protocol"] != "vless" || stream["network"] != "xhttp" ||
+				stream["security"] != "reality" || !tags[dialer] || dialer != first["tag"] ||
+				first["protocol"] != "vless" || outer["network"] != "xhttp" || outer["security"] != "tls" ||
+				configLocalVLESS(first["settings"]) || configLocalVLESS(current["settings"]) {
+				return false
+			}
+		}
 		if tags[tag] || tag == "levik-api" {
 			return false
 		}
@@ -883,7 +897,7 @@ var (
 		}, nil)),
 	}, nil)
 	configSockopt = configObject(nil, configFields{
-		"interface": configInterface, "domainStrategy": configStrategy, "dialerProxy": configEnum("levik-fragment"),
+		"interface": configInterface, "domainStrategy": configStrategy, "dialerProxy": configPattern("^levik-(fragment|server-[0-9]{1,3}-[a-f0-9]{10})$"),
 	})
 	configXHTTPMux = configObject(nil, configFields{
 		"maxConcurrency": configBoundedRange(0, 256), "maxConnections": configBoundedRange(0, 256),
